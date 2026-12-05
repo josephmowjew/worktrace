@@ -1,4 +1,4 @@
-import { Activity, BarChart3, BookOpen, ClipboardEdit, FolderKanban, Gauge, Home, ListTodo, Settings, X } from "lucide-react";
+import { Activity, BarChart3, BookOpen, ClipboardEdit, DatabaseBackup, FolderKanban, Gauge, Home, ListTodo, Settings, X } from "lucide-react";
 import { useExperience } from "../../features/experience/useExperience";
 import { NavLink, useLocation } from "react-router-dom";
 
@@ -6,7 +6,9 @@ export function useWorkspaceNavigation() {
   const experience = useExperience();
   if (experience.isDeveloper) return [
     { label: "Work", items: [{ label: "Today", href: "/", icon: Home }, { label: "Tasks", href: "/tasks", icon: ListTodo }, { label: "Activity", href: "/activity", icon: Activity }, { label: "Reports", href: "/reports", icon: BarChart3 }] },
-    { label: "Tools", items: [{ label: "Repositories", href: "/projects", icon: FolderKanban }, { label: "Insights", href: "/insights", icon: Gauge }] },
+    // Backup is a data-safety destination, not a power feature: it was dropped from
+    // the 0.2 sidebar and left reachable only through the command palette.
+    { label: "Tools", items: [{ label: "Repositories", href: "/projects", icon: FolderKanban }, { label: "Insights", href: "/insights", icon: Gauge }, { label: "Backup", href: "/backup", icon: DatabaseBackup }] },
   ];
   return [{ label: "Workspace", items: [
     { label: "Today", href: "/", icon: Home }, { label: "Tasks", href: "/tasks", icon: ListTodo },
