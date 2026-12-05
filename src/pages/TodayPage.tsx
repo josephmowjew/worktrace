@@ -979,7 +979,7 @@ export function TodayPage() {
             startupEnabled={Boolean(settingsQuery.data?.startupEnabled)}
             onOpenBackgroundSettings={() => navigate("/settings")}
           /></Disclosure>
-        {previousOpenTasks.length ? <Disclosure title="Earlier unfinished work" summary={String(previousOpenTasks.length)}>              <CompactCarryoverAssistant
+        {previousOpenTasks.length ? <Disclosure title="Earlier unfinished work" summary={String(previousOpenTasks.length)} defaultOpen={inProgress.length === 0}>              <CompactCarryoverAssistant
                 tasks={previousOpenTasks}
                 isUpdating={updateTaskMutation.isPending}
                 onCarry={(task) =>

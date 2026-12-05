@@ -50,6 +50,7 @@ impl WorkspaceService {
                 "Workspace name is required".to_string(),
             ));
         }
+        validate_status(input.status.as_deref())?;
 
         repository
             .update(id, input)
@@ -203,4 +204,13 @@ fn parse_github_remote(value: &str) -> Option<DetectedGitHubRemote> {
 pub enum WorkspaceServiceError {
     Validation(String),
     Database(sqlx::Error),
+}
+
+fn validate_status(status: Option<&str>) -> Result<(), WorkspaceServiceError> {
+    match status {
+        None | Some("active") | Some("archived") => Ok(()),
+        Some(_) => Err(WorkspaceServiceError::Validation(
+            "Workspace status must be active or archived".to_string(),
+        )),
+    }
 }

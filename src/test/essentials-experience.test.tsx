@@ -43,6 +43,9 @@ function mount(children: ReactNode) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Task view preference persists in localStorage, so without this one test's
+  // view choice leaks into the next (jsdom keeps storage for the whole file).
+  localStorage.clear();
   settings = { experienceMode: "essentials", experienceConfigured: true, enabledFeatures: [], weekStartsOn: "monday", theme: "dark", name: "", email: "" } as unknown as Settings;
   tasks = [];
   vi.mocked(getSettings).mockImplementation(async () => settings);
@@ -104,6 +107,31 @@ describe("Essentials task experience", () => {
     await screen.findByText("Tasks couldn't be loaded");
     expect(screen.queryByText("Start with one thing.")).not.toBeInTheDocument();
   });
+
+  it("opens on All so existing work is visible after an upgrade", async () => {
+    tasks = [
+      task("open now", { targetDate: day }),
+      task("finished last year", { status: "completed", completedAt: "2020-03-04" }),
+      task("dropped ages ago", { status: "dropped" }),
+    ];
+    mount(<TaskManagerPage />);
+
+    // The previous default ("To do") hid completed and dropped history entirely.
+    await screen.findByText("finished last year");
+    expect(screen.getByText("dropped ages ago")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("says tasks exist instead of claiming you are caught up when a view filters everything out", async () => {
+    // Only completed work exists; the "To do" view has nothing to show for it.
+    tasks = [task("finished", { status: "completed", completedAt: "2020-03-04" })];
+    mount(<TaskManagerPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "To do" }));
+
+    expect(await screen.findByText("Nothing in this view.")).toBeInTheDocument();
+    expect(screen.queryByText("You're all caught up.")).not.toBeInTheDocument();
+    expect(screen.getByText(/1 task exist/)).toBeInTheDocument();
+  });
 });
 
 describe("experience selection and disclosure", () => {
@@ -134,6 +162,15 @@ describe("experience selection and disclosure", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Developer/ }));
     await within(nav).findByRole("link", { name: "Repositories" });
     expect(settings.enabledFeatures).toContain("reports");
+  });
+
+  it("keeps backup reachable from the Developer sidebar", async () => {
+    settings.experienceMode = "developer";
+    mount(<WorkspaceNavigation isOpen onClose={() => {}} onNavigate={() => {}} onWidget={() => {}} widgetPending={false} name="Local workspace" avatar={null} />);
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    // Backup was dropped from the 0.2 sidebar and left command-palette-only.
+    expect(within(nav).getByRole("link", { name: "Backup" })).toHaveAttribute("href", "/backup");
   });
 
   it("does not mount disabled tools behind a direct link", async () => {
