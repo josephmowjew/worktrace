@@ -4,6 +4,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   Archive,
+  ArchiveRestore,
   ArrowRight,
   CheckCircle2,
   ChevronDown,
@@ -38,6 +39,7 @@ import {
   archiveProject,
   createProject,
   listProjects,
+  restoreProject,
   updateProject,
   getProjectStats,
   getCategoryDistribution,
@@ -50,6 +52,7 @@ import {
   ignoreWorkspaceRepository,
   importWorkspaceRepositories,
   listWorkspaces,
+  restoreWorkspace,
   scanWorkspace,
   unignoreWorkspaceRepository,
   updateWorkspace,
@@ -281,7 +284,7 @@ export function ProjectsPage() {
   });
 
   const restoreProjectMutation = useMutation({
-    mutationFn: (project: Project) => updateProject(project.id, { status: "active" }),
+    mutationFn: (project: Project) => restoreProject(project.id),
     onSuccess: async (project) => {
       await invalidateProjectViews(queryClient);
       toast.success("Repository restored", `${project.name} is visible in active workflows again.`);
@@ -404,13 +407,38 @@ export function ProjectsPage() {
     mutationFn: archiveWorkspace,
     onSuccess: async (workspace) => {
       await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
-      toast.success("Workspace archived", `${workspace.name} will no longer scan.`);
-      if (selectedWorkspaceId === workspace.id) {
-        setSelectedWorkspaceId(null);
-        setWorkspaceDiscoveries([]);
+      toast.success("Workspace archived", `${workspace.name} will no longer scan. Select "Archived Workspaces" to restore it.`);
+      // The workspace list defaults to active only. Keep the archived row on screen so
+      // "Restore Workspace" stays reachable instead of the panel silently falling back
+      // to a different workspace.
+      if (workspaceStatusFilter === "active") {
+        setWorkspaceStatusFilter("archived");
       }
+      setSelectedWorkspaceId(workspace.id);
+      setWorkspaceDiscoveries([]);
+      setSelectedRepoPaths(new Set());
     },
     onError: (error) => toast.error("Archive workspace failed", toMessage(error)),
+  });
+
+  const restoreWorkspaceMutation = useMutation({
+    mutationFn: restoreWorkspace,
+    onSuccess: async (workspace) => {
+      await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+      toast.success(
+        "Workspace restored",
+        `${workspace.name} is active again. Its repositories keep their own status.`,
+      );
+      // Mirror the archive behavior: drop back to the active list so the workspace
+      // does not disappear from view right after being restored.
+      if (workspaceStatusFilter === "archived") {
+        setWorkspaceStatusFilter("active");
+      }
+      setSelectedWorkspaceId(workspace.id);
+      setWorkspaceDiscoveries([]);
+      setSelectedRepoPaths(new Set());
+    },
+    onError: (error) => toast.error("Restore workspace failed", toMessage(error)),
   });
 
   const updateWorkspaceMutation = useMutation({
@@ -1107,14 +1135,25 @@ export function ProjectsPage() {
                           <CheckCircle2 className="h-4 w-4" />
                           Import / Restore Selected
                         </Button>
-                        <Button
-                          variant="ghost"
-                          onClick={() => archiveWorkspaceMutation.mutate(selectedWorkspace.id)}
-                          disabled={archiveWorkspaceMutation.isPending}
-                        >
-                          <Archive className="h-4 w-4" />
-                          Archive Workspace
-                        </Button>
+                        {selectedWorkspace.status === "archived" ? (
+                          <Button
+                            variant="secondary"
+                            onClick={() => restoreWorkspaceMutation.mutate(selectedWorkspace.id)}
+                            disabled={restoreWorkspaceMutation.isPending}
+                          >
+                            <ArchiveRestore className="h-4 w-4" />
+                            {restoreWorkspaceMutation.isPending ? "Restoring..." : "Restore Workspace"}
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="ghost"
+                            onClick={() => archiveWorkspaceMutation.mutate(selectedWorkspace.id)}
+                            disabled={archiveWorkspaceMutation.isPending}
+                          >
+                            <Archive className="h-4 w-4" />
+                            Archive Workspace
+                          </Button>
+                        )}
                       </div>
                     </div>
 
@@ -1357,6 +1396,8 @@ export function ProjectsPage() {
                     workspaceName={workspaces.find((workspace) => workspace.id === project.workspaceId)?.name}
                     onEdit={() => openEditForm(project)}
                     onArchive={() => archiveMutation.mutate(project.id)}
+                    onRestore={() => restoreProjectMutation.mutate(project)}
+                    isRestoring={restoreProjectMutation.isPending && restoreProjectMutation.variables?.id === project.id}
                   />
                 ))}
               </div>
@@ -1589,15 +1630,27 @@ export function ProjectsPage() {
                       <CheckCircle2 className="h-4 w-4" />
                       Import / Restore
                     </Button>
-                    <Button
-                      variant="ghost"
-                      className="w-full"
-                      onClick={() => archiveWorkspaceMutation.mutate(selectedWorkspace.id)}
-                      disabled={archiveWorkspaceMutation.isPending}
-                    >
-                      <Archive className="h-4 w-4" />
-                      Archive
-                    </Button>
+                    {selectedWorkspace.status === "archived" ? (
+                      <Button
+                        variant="secondary"
+                        className="w-full"
+                        onClick={() => restoreWorkspaceMutation.mutate(selectedWorkspace.id)}
+                        disabled={restoreWorkspaceMutation.isPending}
+                      >
+                        <ArchiveRestore className="h-4 w-4" />
+                        {restoreWorkspaceMutation.isPending ? "Restoring..." : "Restore"}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        className="w-full"
+                        onClick={() => archiveWorkspaceMutation.mutate(selectedWorkspace.id)}
+                        disabled={archiveWorkspaceMutation.isPending}
+                      >
+                        <Archive className="h-4 w-4" />
+                        Archive
+                      </Button>
+                    )}
                   </div>
                 </div>
               ) : null}

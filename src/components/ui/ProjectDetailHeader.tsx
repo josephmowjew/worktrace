@@ -1,4 +1,4 @@
-import { ArrowLeft, Archive, Code2, ExternalLink, FolderKanban, GitBranch, Globe, RefreshCw } from "lucide-react";
+import { ArrowLeft, Archive, ArchiveRestore, Code2, ExternalLink, FolderKanban, GitBranch, Globe, RefreshCw } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import type { Project, ProjectStats } from "../../types/project";
@@ -33,6 +33,8 @@ export function ProjectDetailHeader({
   onGitHubSync,
   onEdit,
   onArchive,
+  onRestore,
+  isRestoring = false,
 }: {
   project: Project;
   stats?: ProjectStats;
@@ -42,6 +44,8 @@ export function ProjectDetailHeader({
   onGitHubSync?: () => void;
   onEdit: () => void;
   onArchive: () => void;
+  onRestore?: () => void;
+  isRestoring?: boolean;
 }) {
   const navigate = useNavigate();
   const Icon = getCategoryIcon(project.projectType);
@@ -124,12 +128,17 @@ export function ProjectDetailHeader({
               <Button variant="secondary" onClick={onEdit}>
                 Edit
               </Button>
-              {project.status === "active" && (
+              {project.status === "active" ? (
                 <Button variant="ghost" onClick={onArchive}>
                   <Archive className="h-4 w-4" />
                   Archive
                 </Button>
-              )}
+              ) : onRestore ? (
+                <Button variant="secondary" onClick={onRestore} disabled={isRestoring}>
+                  <ArchiveRestore className="h-4 w-4" />
+                  {isRestoring ? "Restoring..." : "Restore"}
+                </Button>
+              ) : null}
             </div>
           </div>
 

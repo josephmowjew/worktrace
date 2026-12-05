@@ -10604,6 +10604,28 @@ mod tests {
             .expect("project exists");
 
         assert_eq!(archived.status, "archived");
+
+        let restored = repository
+            .update(
+                &project.id,
+                UpdateProjectInput {
+                    name: None,
+                    description: None,
+                    repo_path: None,
+                    github_url: None,
+                    github_account_id: None,
+                    project_type: None,
+                    workspace_id: None,
+                    workspace_relative_path: None,
+                    classification: None,
+                    status: Some("active".to_string()),
+                },
+            )
+            .await
+            .expect("restore project")
+            .expect("project exists");
+
+        assert_eq!(restored.status, "active");
     }
 
     #[tokio::test]
@@ -11035,6 +11057,42 @@ mod tests {
 
         assert_eq!(after_import[0].status, "imported");
         assert_eq!(after_import[0].project_name.as_deref(), Some("API"));
+    }
+
+    #[tokio::test]
+    async fn workspace_archive_can_be_undone_with_status_update() {
+        let pool = test_pool().await;
+        let repository = WorkspaceRepository::new(&pool);
+        let workspace = repository
+            .create(CreateWorkspaceInput {
+                name: "Archive Round Trip".to_string(),
+                root_path: "C:\\repo\\round-trip".to_string(),
+                classification: None,
+            })
+            .await
+            .expect("create workspace");
+
+        let archived = repository
+            .archive(&workspace.id)
+            .await
+            .expect("archive workspace")
+            .expect("workspace exists");
+        assert_eq!(archived.status, "archived");
+
+        let restored = repository
+            .update(
+                &workspace.id,
+                UpdateWorkspaceInput {
+                    name: None,
+                    root_path: None,
+                    classification: None,
+                    status: Some("active".to_string()),
+                },
+            )
+            .await
+            .expect("restore workspace")
+            .expect("workspace exists");
+        assert_eq!(restored.status, "active");
     }
 
     #[tokio::test]
