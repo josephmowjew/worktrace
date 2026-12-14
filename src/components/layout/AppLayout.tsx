@@ -29,8 +29,9 @@ import {
   checkForAppUpdate,
   getAppVersion,
   getReleaseNotes,
-  installAppUpdate,
 } from "../../lib/api/appUpdates";
+import { useBackgroundUpdate } from "../../hooks/useBackgroundUpdate";
+import { UpdateReadyDialog } from "../ui/UpdateReadyDialog";
 import { useWeekRange } from "../../hooks/useWeekRange";
 import { useExperience } from "../../features/experience/useExperience";
 import { TitleBar } from "./TitleBar";
@@ -211,7 +212,7 @@ export function AppLayout({ children }: PropsWithChildren) {
     },
   });
   const checkForUpdateMutation = useMutation({ mutationFn: checkForAppUpdate });
-  const installUpdateMutation = useMutation({ mutationFn: installAppUpdate });
+  const backgroundUpdate = useBackgroundUpdate();
   const settings = settingsQuery.data;
   const sparcForceAvailable = Boolean(
     settings?.sparcForceAddonEnabled ||
@@ -244,22 +245,43 @@ export function AppLayout({ children }: PropsWithChildren) {
   const releaseNotes = useMemo(() => {
     const localReleases = releaseNotesQuery.data?.releases ?? [];
     const update = checkForUpdateMutation.data;
-    if (update?.status !== "available" || !update.latestVersion || !update.body) {
+    const readyVersion =
+      update?.status === "available" ? update.latestVersion : backgroundUpdate.stagedUpdate?.version;
+    const readyNotes =
+      update?.status === "available" ? update.notes : backgroundUpdate.stagedUpdate?.notes;
+    const readyPubDate =
+      update?.status === "available" ? update.pubDate : backgroundUpdate.stagedUpdate?.pubDate ?? null;
+
+    if (!readyVersion || !readyNotes) {
       return localReleases;
     }
 
-    const updateRelease = {
-      version: update.latestVersion,
-      publishedAt: update.pubDate,
-      notes: update.body,
-    };
     return [
-      updateRelease,
-      ...localReleases.filter((release) => release.version !== update.latestVersion),
+      { version: readyVersion, publishedAt: readyPubDate, notes: readyNotes },
+      ...localReleases.filter((release) => release.version !== readyVersion),
     ];
-  }, [checkForUpdateMutation.data, releaseNotesQuery.data?.releases]);
+  }, [checkForUpdateMutation.data, backgroundUpdate.stagedUpdate, releaseNotesQuery.data?.releases]);
   const activeFocusSession = activeFocusQuery.data ?? null;
   const isFocusModeActive = experience.isDeveloper && Boolean(activeFocusSession);
+
+  function checkForUpdates() {
+    checkForUpdateMutation.mutate(undefined, {
+      onSuccess: (result) => {
+        if (result.status === "available") {
+          // The backend downloaded it during the check, so the prompt is actionable.
+          backgroundUpdate.show();
+          toast.success("Update ready", `Version ${result.latestVersion ?? "new"} is downloaded and ready to install.`);
+        } else if (result.status === "up_to_date") {
+          toast.info("Up to date", `You are on ${result.currentVersion}.`);
+        } else {
+          toast.error("Update check failed", result.error ?? "Could not check for updates.");
+        }
+      },
+      onError: (error) => {
+        toast.error("Update check failed", error instanceof Error ? error.message : "Could not check for updates.");
+      },
+    });
+  }
 
   function openProjectsWorkspaceScan() {
     navigate("/projects", { state: { openWorkspaceScan: true } });
@@ -680,22 +702,7 @@ export function AppLayout({ children }: PropsWithChildren) {
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          checkForUpdateMutation.mutate(undefined, {
-                            onSuccess: (result) => {
-                              if (result.status === "available") {
-                                toast.success("Update available", `Version ${result.latestVersion ?? "new"} is ready.`);
-                              } else if (result.status === "up_to_date") {
-                                toast.info("Up to date", `You are on ${result.currentVersion}.`);
-                              } else {
-                                toast.error("Update check failed", result.body ?? "Could not check for updates.");
-                              }
-                            },
-                            onError: (error) => {
-                              toast.error("Update check failed", error instanceof Error ? error.message : "Could not check for updates.");
-                            },
-                          })
-                        }
+                        onClick={checkForUpdates}
                         disabled={checkForUpdateMutation.isPending}
                         className="mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-[var(--wt-text)] transition hover:bg-[var(--wt-surface-hover)] disabled:opacity-60"
                       >
@@ -771,44 +778,37 @@ export function AppLayout({ children }: PropsWithChildren) {
             <div className="mt-3 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  checkForUpdateMutation.mutate(undefined, {
-                    onSuccess: (result) => {
-                      if (result.status === "available") {
-                        toast.success("Update available", `Version ${result.latestVersion ?? "new"} is ready.`);
-                      } else if (result.status === "up_to_date") {
-                        toast.info("Up to date", `You are on ${result.currentVersion}.`);
-                      } else {
-                        toast.error("Update check failed", result.body ?? "Could not check for updates.");
-                      }
-                    },
-                  })
-                }
-                className="rounded-lg border border-[var(--wt-border)] px-3 py-2 text-xs text-[var(--wt-text)] hover:bg-[var(--wt-surface-hover)]"
+                onClick={checkForUpdates}
+                disabled={checkForUpdateMutation.isPending}
+                className="rounded-lg border border-[var(--wt-border)] px-3 py-2 text-xs text-[var(--wt-text)] hover:bg-[var(--wt-surface-hover)] disabled:opacity-60"
               >
-                Check for updates
+                {checkForUpdateMutation.isPending ? "Checking..." : "Check for updates"}
               </button>
-              <button
-                type="button"
-                onClick={() =>
-                  installUpdateMutation.mutate(undefined, {
-                    onSuccess: (installed) => {
-                      if (!installed) {
-                        toast.info("No update available");
-                      }
-                    },
-                    onError: (error) => {
-                      toast.error("Update install failed", error instanceof Error ? error.message : "Could not install update.");
-                    },
-                  })
-                }
-                className="rounded-lg border border-blue-500/30 bg-blue-600 px-3 py-2 text-xs text-white hover:bg-blue-500"
-              >
-                Install update
-              </button>
+              {backgroundUpdate.stagedUpdate ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsWhatsNewOpen(false);
+                    backgroundUpdate.install();
+                  }}
+                  disabled={backgroundUpdate.isInstalling}
+                  className="rounded-lg border border-blue-500/30 bg-blue-600 px-3 py-2 text-xs text-white hover:bg-blue-500 disabled:opacity-60"
+                >
+                  {backgroundUpdate.isInstalling ? "Restarting..." : "Restart and update"}
+                </button>
+              ) : null}
             </div>
           </div>
         </div>
+      ) : null}
+      {backgroundUpdate.isPromptVisible && backgroundUpdate.stagedUpdate ? (
+        <UpdateReadyDialog
+          update={backgroundUpdate.stagedUpdate}
+          isInstalling={backgroundUpdate.isInstalling}
+          installError={backgroundUpdate.installError}
+          onInstall={() => void backgroundUpdate.install()}
+          onDismiss={backgroundUpdate.dismiss}
+        />
       ) : null}
     </div>
   );

@@ -48,7 +48,21 @@ vi.mock("../lib/api/todoWidget", () => ({ toggleTodoWidget: vi.fn().mockResolved
 vi.mock("../lib/api/appUpdates", () => ({
   getAppVersion: vi.fn().mockResolvedValue({ version: "0.1.1" }),
   getReleaseNotes: vi.fn().mockResolvedValue({ currentVersion: "0.1.1", entries: [] }),
-  checkForAppUpdate: vi.fn().mockResolvedValue({ updateAvailable: false }),
+  getUpdateStatus: vi.fn().mockResolvedValue({
+    status: "idle",
+    currentVersion: "0.1.1",
+    latestVersion: null,
+    notes: null,
+    pubDate: null,
+  }),
+  checkForAppUpdate: vi.fn().mockResolvedValue({
+    status: "up_to_date",
+    currentVersion: "0.1.1",
+    latestVersion: null,
+    notes: null,
+    pubDate: null,
+    error: null,
+  }),
   installAppUpdate: vi.fn().mockResolvedValue(false),
 }));
 vi.mock("../lib/api/dailyPlan", () => ({

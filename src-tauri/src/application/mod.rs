@@ -21,5 +21,6 @@ pub mod repositories;
 pub mod settings;
 pub mod sparc_force;
 pub mod task_attachments;
+pub mod update_manager;
 pub mod weekly_tasks;
 pub mod workspaces;
