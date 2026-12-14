@@ -96,3 +96,11 @@ export type SettingsImportResult = {
   settings: Settings;
   warnings: string[];
 };
+
+export type BackupResult = {
+  path: string;
+  createdAt: string;
+  databaseBytes: number;
+  attachmentFiles: number;
+  attachmentBytes: number;
+};
