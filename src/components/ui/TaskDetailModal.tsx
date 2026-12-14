@@ -2,9 +2,11 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock3,
+  Copy,
   Download,
   Edit3,
   FileImage,
+  Eye,
   FileText,
   Flag,
   FolderKanban,
@@ -16,12 +18,13 @@ import {
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ElementType } from "react";
+import { useState, type ElementType } from "react";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import {
   addTaskAttachment,
   deleteTaskAttachment,
   getTaskAttachmentPreview,
+  getTaskAttachmentTextPreview,
   listTaskAttachments,
   openTaskAttachment,
 } from "../../lib/api/taskAttachments";
@@ -49,6 +52,86 @@ const statusTones: Record<WeeklyTask["status"], "blue" | "green" | "orange" | "s
   dropped: "slate",
 };
 
+export const TASK_ASSET_EXTENSIONS = [
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "gif",
+  "pdf",
+  "sql",
+  "md",
+  "markdown",
+  "txt",
+  "log",
+  "csv",
+  "json",
+  "yaml",
+  "yml",
+  "xml",
+  "html",
+  "htm",
+  "css",
+  "js",
+  "mjs",
+  "cjs",
+  "ts",
+  "tsx",
+  "jsx",
+  "rs",
+  "cs",
+  "java",
+  "py",
+  "php",
+  "rb",
+  "go",
+  "sh",
+  "bash",
+  "zsh",
+  "ps1",
+  "bat",
+  "cmd",
+  "doc",
+  "docx",
+  "xls",
+  "xlsx",
+  "ppt",
+  "pptx",
+];
+const TEXT_PREVIEW_EXTENSIONS = new Set([
+  "sql",
+  "md",
+  "markdown",
+  "txt",
+  "log",
+  "csv",
+  "json",
+  "yaml",
+  "yml",
+  "xml",
+  "html",
+  "htm",
+  "css",
+  "js",
+  "mjs",
+  "cjs",
+  "ts",
+  "tsx",
+  "jsx",
+  "rs",
+  "cs",
+  "java",
+  "py",
+  "php",
+  "rb",
+  "go",
+  "sh",
+  "bash",
+  "zsh",
+  "ps1",
+  "bat",
+  "cmd",
+]);
 const priorityTones: Record<WeeklyTask["priority"], "blue" | "orange" | "slate"> = {
   low: "slate",
   normal: "blue",
@@ -207,8 +290,8 @@ export function TaskAttachmentsSection({
       directory: false,
       filters: [
         {
-          name: "Images and PDFs",
-          extensions: ["png", "jpg", "jpeg", "webp", "gif", "pdf"],
+          name: "Task assets",
+          extensions: TASK_ASSET_EXTENSIONS,
         },
       ],
     });
@@ -232,7 +315,7 @@ export function TaskAttachmentsSection({
               </span>
             ) : null}
           </div>
-          <p className="mt-1 text-xs text-slate-500">Images and PDFs are copied into local WorkTrace storage.</p>
+          <p className="mt-1 text-xs text-slate-500">Task assets are copied into local WorkTrace storage.</p>
         </div>
         <Button
           type="button"
@@ -287,51 +370,114 @@ function AttachmentRow({
   onDelete: () => void;
   isDeleting: boolean;
 }) {
+  const toast = useToast();
+  const [isTextOpen, setIsTextOpen] = useState(false);
   const isImage = attachment.mimeType.startsWith("image/");
+  const canPreviewText = TEXT_PREVIEW_EXTENSIONS.has(attachment.extension.toLowerCase());
   const previewQuery = useQuery({
     queryKey: ["taskAttachmentPreview", attachment.id],
     queryFn: () => getTaskAttachmentPreview(attachment.id),
     enabled: isImage,
   });
+  const textPreviewQuery = useQuery({
+    queryKey: ["taskAttachmentTextPreview", attachment.id],
+    queryFn: () => getTaskAttachmentTextPreview(attachment.id),
+    enabled: canPreviewText && isTextOpen,
+  });
+
+  async function copyTextPreview() {
+    const content = textPreviewQuery.data?.content;
+    if (!content) return;
+    await navigator.clipboard.writeText(content);
+    toast.success("Copied attachment text", attachment.originalName);
+  }
 
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-white/8 bg-white/[0.03] p-2.5">
-      <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-900/80 outline outline-1 outline-white/10">
-        {previewQuery.data?.dataUrl ? (
-          <img src={previewQuery.data.dataUrl} alt="" className="h-full w-full object-cover" />
-        ) : isImage ? (
-          <FileImage className="h-5 w-5 text-cyan-200" />
-        ) : (
-          <FileText className="h-5 w-5 text-blue-200" />
-        )}
+    <div className="rounded-xl border border-white/8 bg-white/[0.03]">
+      <div className="flex items-center gap-3 p-2.5">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-900/80 outline outline-1 outline-white/10">
+          {previewQuery.data?.dataUrl ? (
+            <img src={previewQuery.data.dataUrl} alt="" className="h-full w-full object-cover" />
+          ) : isImage ? (
+            <FileImage className="h-5 w-5 text-cyan-200" />
+          ) : (
+            <FileText className="h-5 w-5 text-blue-200" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-slate-200">{attachment.originalName}</p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {attachment.extension.toUpperCase()} / {formatBytes(attachment.sizeBytes)}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {canPreviewText ? (
+            <button
+              type="button"
+              onClick={() => setIsTextOpen((value) => !value)}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-[background-color,color,transform] hover:bg-white/8 hover:text-slate-100 active:scale-[0.96]"
+              aria-label={`${isTextOpen ? "Hide" : "Preview"} ${attachment.originalName}`}
+              title={isTextOpen ? "Hide preview" : "Preview text"}
+            >
+              <Eye className="h-4 w-4" />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onOpen}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-[background-color,color,transform] hover:bg-white/8 hover:text-slate-100 active:scale-[0.96]"
+            aria-label={`Open ${attachment.originalName}`}
+            title="Open attachment"
+          >
+            <Download className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={isDeleting}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-[background-color,color,transform] hover:bg-rose-500/10 hover:text-rose-200 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label={`Delete ${attachment.originalName}`}
+            title="Delete attachment"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
       </div>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-slate-200">{attachment.originalName}</p>
-        <p className="mt-0.5 text-xs text-slate-500">
-          {attachment.extension.toUpperCase()} / {formatBytes(attachment.sizeBytes)}
-        </p>
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
-        <button
-          type="button"
-          onClick={onOpen}
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-[background-color,color,transform] hover:bg-white/8 hover:text-slate-100 active:scale-[0.96]"
-          aria-label={`Open ${attachment.originalName}`}
-          title="Open attachment"
-        >
-          <Download className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={onDelete}
-          disabled={isDeleting}
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-[background-color,color,transform] hover:bg-rose-500/10 hover:text-rose-200 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50"
-          aria-label={`Delete ${attachment.originalName}`}
-          title="Delete attachment"
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
-      </div>
+
+      {isTextOpen ? (
+        <div className="border-t border-white/8 p-3">
+          {textPreviewQuery.isLoading ? (
+            <div className="h-32 animate-pulse rounded-lg bg-white/[0.04]" />
+          ) : textPreviewQuery.isError ? (
+            <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              {toMessage(textPreviewQuery.error)}
+            </p>
+          ) : textPreviewQuery.data?.content !== undefined ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-slate-500">
+                  {textPreviewQuery.data.truncated ? "Showing first 512 KB" : "Text preview"}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void copyTextPreview()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-slate-300 transition-[background-color,color,transform] hover:bg-white/8 hover:text-slate-100 active:scale-[0.98]"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy
+                </button>
+              </div>
+              <pre className="max-h-72 overflow-auto rounded-lg border border-white/8 bg-slate-950/80 p-3 text-xs leading-5 text-slate-200">
+                <code>{textPreviewQuery.data.content || " "}</code>
+              </pre>
+            </div>
+          ) : (
+            <p className="rounded-lg bg-white/[0.03] px-3 py-2 text-xs text-slate-500">
+              Preview is not available for this attachment.
+            </p>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

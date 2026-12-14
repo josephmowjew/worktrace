@@ -17,7 +17,7 @@ import { Button } from "./Button";
 import { DatePicker } from "./DatePicker";
 import { ModalShell } from "./ModalShell";
 import { SelectField } from "./SelectField";
-import { TaskAttachmentsSection } from "./TaskDetailModal";
+import { TASK_ASSET_EXTENSIONS, TaskAttachmentsSection } from "./TaskDetailModal";
 import { useToast } from "./ToastProvider";
 
 const taskSchema = z.object({
@@ -172,8 +172,8 @@ export function AddTaskModal({
         >
           <Field label="Title" error={form.formState.errors.title?.message}>
             <input
-              className={inputClass}
               autoFocus
+              className={inputClass}
               placeholder="Finalize report export polish"
               {...form.register("title")}
             />
@@ -368,8 +368,8 @@ function PendingAttachmentsSection({
       directory: false,
       filters: [
         {
-          name: "Images and PDFs",
-          extensions: ["png", "jpg", "jpeg", "webp", "gif", "pdf"],
+          name: "Task assets",
+          extensions: TASK_ASSET_EXTENSIONS,
         },
       ],
     });
@@ -410,7 +410,7 @@ function PendingAttachmentsSection({
 
       {rows.length === 0 ? (
         <p className="rounded-xl bg-white/[0.03] px-3 py-3 text-sm text-[var(--wt-text-muted)]">
-          Add screenshots or PDFs before saving this task.
+          Add task assets before saving this task.
         </p>
       ) : (
         <div className="space-y-2">

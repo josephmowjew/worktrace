@@ -164,6 +164,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sy
         task_attachments::delete_task_attachment,
         task_attachments::open_task_attachment,
         task_attachments::get_task_attachment_preview,
+        task_attachments::get_task_attachment_text_preview,
         voice::transcribe_voice_command,
         weekly_tasks::list_weekly_tasks,
         weekly_tasks::list_tasks,

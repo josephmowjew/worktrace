@@ -18,3 +18,10 @@ export type TaskAttachmentPreview = {
   dataUrl: string;
   mimeType: string;
 };
+
+export type TaskAttachmentTextPreview = {
+  id: string;
+  content: string;
+  mimeType: string;
+  truncated: boolean;
+};

@@ -2,7 +2,9 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 
 use crate::application::task_attachments::{TaskAttachmentService, TaskAttachmentServiceError};
-use crate::domain::task_attachment::{TaskAttachment, TaskAttachmentPreview};
+use crate::domain::task_attachment::{
+    TaskAttachment, TaskAttachmentPreview, TaskAttachmentTextPreview,
+};
 use crate::infrastructure::database::repositories::{
     TaskAttachmentRepository, WeeklyTaskRepository,
 };
@@ -90,6 +92,21 @@ pub async fn get_task_attachment_preview(
     )
 }
 
+#[tauri::command]
+pub async fn get_task_attachment_text_preview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppResult<Option<TaskAttachmentTextPreview>>, String> {
+    let repository = TaskAttachmentRepository::new(state.database.pool());
+
+    Ok(
+        match TaskAttachmentService::text_preview(&app, &repository, &id).await {
+            Ok(preview) => AppResult::ok(preview),
+            Err(error) => task_attachment_error(error),
+        },
+    )
+}
 fn task_attachment_error<T: Serialize>(error: TaskAttachmentServiceError) -> AppResult<T> {
     match error {
         TaskAttachmentServiceError::Validation(message) => {
