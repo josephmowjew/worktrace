@@ -75,3 +75,12 @@ pub struct TaskAttachmentPreview {
     pub data_url: String,
     pub mime_type: String,
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskAttachmentTextPreview {
+    pub id: String,
+    pub content: String,
+    pub mime_type: String,
+    pub truncated: bool,
+}

@@ -1,5 +1,6 @@
 use tauri::{Emitter, State};
 
+use crate::application::task_attachments::TaskAttachmentService;
 use crate::application::weekly_tasks::{WeeklyTaskService, WeeklyTaskServiceError};
 use crate::domain::weekly_task::{
     CreateWeeklyTaskInput, ListWeeklyTasksInput, UpdateWeeklyTaskInput, WeeklyTask,
@@ -85,6 +86,7 @@ pub async fn delete_weekly_task(
     Ok(match WeeklyTaskService::delete(&repository, &id).await {
         Ok(deleted) => {
             if deleted {
+                let _ = TaskAttachmentService::delete_files_for_task(&app, &id);
                 let _ = app.emit("tasks://changed", ());
             }
             AppResult::ok(deleted)

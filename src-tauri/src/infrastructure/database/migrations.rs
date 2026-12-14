@@ -158,6 +158,14 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
 
+    sqlx::query("ALTER TABLE manual_logs ADD COLUMN is_draft INTEGER NOT NULL DEFAULT 0;")
+        .execute(pool)
+        .await
+        .ok();
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_manual_logs_date_draft ON manual_logs(date, is_draft);")
+        .execute(pool)
+        .await?;
+
     // Persist the experience once. Existing installations keep their Developer
     // workflow; an empty database gets the Essentials welcome flow.
     sqlx::query(r#"
@@ -1326,6 +1334,7 @@ CREATE TABLE IF NOT EXISTS manual_logs (
   duration_minutes INTEGER,
   follow_up TEXT,
   included_in_report INTEGER NOT NULL DEFAULT 1,
+  is_draft INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   FOREIGN KEY (project_id) REFERENCES projects(id)

@@ -103,6 +103,8 @@ pub fn run() {
                 quit_requested: Mutex::new(false),
             });
 
+            crate::application::scheduler::BackgroundScheduler::start(app.handle().clone());
+
             setup_tray(app, settings.startup_enabled)?;
 
             WebviewWindowBuilder::new(app, "widget", WebviewUrl::App("/widget".into()))

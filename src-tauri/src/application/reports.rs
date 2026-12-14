@@ -584,6 +584,7 @@ mod tests {
                 duration_minutes: Some(30),
                 follow_up: None,
                 included_in_report: Some(true),
+                is_draft: Some(false),
             })
             .await
             .expect("create manual log");
@@ -773,6 +774,7 @@ mod tests {
             duration_minutes: Some(45),
             follow_up: None,
             included_in_report: Some(true),
+            is_draft: Some(false),
         })
         .await
         .expect("create work log");
@@ -785,6 +787,7 @@ mod tests {
             duration_minutes: Some(30),
             follow_up: None,
             included_in_report: Some(true),
+            is_draft: Some(false),
         })
         .await
         .expect("create personal log");
@@ -797,6 +800,7 @@ mod tests {
             duration_minutes: Some(15),
             follow_up: None,
             included_in_report: Some(true),
+            is_draft: Some(false),
         })
         .await
         .expect("create general log");

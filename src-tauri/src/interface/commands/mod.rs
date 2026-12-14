@@ -1,6 +1,7 @@
 pub mod activity;
 pub mod activity_groups;
 pub mod app_updates;
+pub mod backup;
 pub mod calendar;
 pub mod commit_tasks;
 pub mod daily_plan;
@@ -143,6 +144,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sy
         reports::cancel_report_ai_stream,
         reports::analyze_report_readiness,
         settings::get_settings,
+        backup::create_backup,
         settings::update_settings,
         settings::activate_sparc_force_addon,
         settings::validate_backup_location,
@@ -164,6 +166,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sy
         task_attachments::delete_task_attachment,
         task_attachments::open_task_attachment,
         task_attachments::get_task_attachment_preview,
+        task_attachments::get_task_attachment_text_preview,
         voice::transcribe_voice_command,
         weekly_tasks::list_weekly_tasks,
         weekly_tasks::list_tasks,

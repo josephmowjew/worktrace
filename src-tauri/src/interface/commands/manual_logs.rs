@@ -1,5 +1,6 @@
 use tauri::{Emitter, State};
 
+use crate::application::manual_log_attachments::ManualLogAttachmentService;
 use crate::application::manual_logs::{ManualLogService, ManualLogServiceError};
 use crate::domain::manual_log::{
     CreateManualLogInput, ListManualLogsInput, ManualLog, QuickCaptureLogInput,
@@ -74,6 +75,7 @@ pub async fn quick_capture_log(
                 .included_in_report
                 .unwrap_or(settings.quick_capture_include_in_report),
         ),
+        is_draft: Some(false),
     };
 
     Ok(
@@ -116,13 +118,19 @@ pub async fn update_manual_log(
 
 #[tauri::command]
 pub async fn delete_manual_log(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AppResult<bool>, String> {
     let repository = ManualLogRepository::new(state.database.pool());
 
     Ok(match ManualLogService::delete(&repository, &id).await {
-        Ok(deleted) => AppResult::ok(deleted),
+        Ok(deleted) => {
+            if deleted {
+                let _ = ManualLogAttachmentService::delete_files_for_manual_log(&app, &id);
+            }
+            AppResult::ok(deleted)
+        }
         Err(error) => AppResult::err("DATABASE_ERROR", error.to_string()),
     })
 }
