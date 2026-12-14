@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { MutationObserver, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -143,6 +143,43 @@ describe("browser-only runtime smoke", () => {
   it("renders AppLayout without crashing", async () => {
     const { container } = renderWithProviders(<AppLayout><div>child</div></AppLayout>);
     await waitFor(() => expect(container).toBeTruthy());
+  });
+
+  it("closes the Help menu when the user clicks outside it", async () => {
+    const { container } = renderWithProviders(<AppLayout><div>content</div></AppLayout>);
+
+    fireEvent.click(screen.getByRole("button", { name: "Help and updates" }));
+    expect(screen.getByRole("menu", { name: "Help and updates" })).toBeInTheDocument();
+
+    // A press on the page body, outside the menu wrapper.
+    fireEvent.pointerDown(container.querySelector("main") ?? document.body);
+
+    expect(screen.queryByRole("menu", { name: "Help and updates" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the Help menu open for presses inside it", async () => {
+    renderWithProviders(<AppLayout><div>content</div></AppLayout>);
+
+    fireEvent.click(screen.getByRole("button", { name: "Help and updates" }));
+    const menu = screen.getByRole("menu", { name: "Help and updates" });
+
+    fireEvent.pointerDown(menu);
+
+    expect(screen.getByRole("menu", { name: "Help and updates" })).toBeInTheDocument();
+  });
+
+  it("closes What's New on a backdrop click but not on a click inside the dialog", async () => {
+    renderWithProviders(<AppLayout><div>content</div></AppLayout>);
+
+    fireEvent.click(screen.getByRole("button", { name: "Help and updates" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "What's New" }));
+
+    const dialog = screen.getByRole("dialog", { name: "What's New" });
+    fireEvent.click(dialog);
+    expect(screen.getByRole("dialog", { name: "What's New" })).toBeInTheDocument();
+
+    fireEvent.click(dialog.parentElement as HTMLElement);
+    expect(screen.queryByRole("dialog", { name: "What's New" })).not.toBeInTheDocument();
   });
 
   it("renders Today page with Tauri-unavailable query failures", async () => {

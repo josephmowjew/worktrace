@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { PropsWithChildren } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emit, listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -37,6 +37,7 @@ import { useExperience } from "../../features/experience/useExperience";
 import { TitleBar } from "./TitleBar";
 import { WorkspaceNavigation, workspaceRoute } from "./WorkspaceNavigation";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
+import { useDismissOnOutsideClick } from "../../hooks/useDismissOnOutsideClick";
 import { useToast } from "../ui/ToastProvider";
 import { CommandPalette, createBaseCommandActions } from "../ui/CommandPalette";
 import { CloseButton } from "../ui/CloseButton";
@@ -64,6 +65,8 @@ export function AppLayout({ children }: PropsWithChildren) {
   const repositorySync = useRepositorySync();
   const importInputRef = useRef<HTMLInputElement>(null);
   const voiceCommandHandlerRef = useRef<() => void>(() => {});
+  const helpMenuRef = useRef<HTMLDivElement>(null);
+  const helpMenuId = useId();
   const weekRange = useWeekRange();
   const [isWidgetWindow, setIsWidgetWindow] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -229,6 +232,7 @@ export function AppLayout({ children }: PropsWithChildren) {
   const isDesktopRuntime = Boolean((window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
 
   useEscapeKey(() => { setIsHelpMenuOpen(false); setIsWhatsNewOpen(false); }, isHelpMenuOpen || isWhatsNewOpen);
+  useDismissOnOutsideClick(helpMenuRef, isHelpMenuOpen, () => setIsHelpMenuOpen(false));
   useEscapeKey(() => setIsNavigationOpen(false), isNavigationOpen && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 900px)").matches);
 
   useEffect(() => {
@@ -682,15 +686,16 @@ export function AppLayout({ children }: PropsWithChildren) {
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {speech.isVoiceCommandAvailable ? <button type="button" className="wt-shell-icon" onClick={() => void handleVoiceCommand()} disabled={speech.status === "transcribing"} aria-label={speech.status === "listening" ? "Stop voice capture" : "Voice capture"} title="Voice capture (Ctrl + Shift + M)">{speech.status === "listening" ? <Square size={15} /> : <Mic size={15} />}</button> : null}
-                <div className="relative">
-                  <button type="button" className="wt-shell-icon" aria-label="Help and updates" aria-expanded={isHelpMenuOpen} onClick={() => setIsHelpMenuOpen((open) => !open)}><HelpCircle size={15} /></button>
+                <div ref={helpMenuRef} className="relative">
+                  <button type="button" className="wt-shell-icon" aria-label="Help and updates" aria-haspopup="menu" aria-expanded={isHelpMenuOpen} aria-controls={helpMenuId} onClick={() => setIsHelpMenuOpen((open) => !open)}><HelpCircle size={15} /></button>
                   {isHelpMenuOpen ? (
-                    <div className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-[var(--wt-border)] bg-[var(--wt-surface)] p-2 shadow-[var(--wt-panel-shadow)]">
+                    <div id={helpMenuId} role="menu" aria-label="Help and updates" className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-[var(--wt-border)] bg-[var(--wt-surface)] p-2 shadow-[var(--wt-panel-shadow)]">
                       <p className="rounded-lg px-2 py-1.5 text-[11px] text-[var(--wt-text-muted)]">
                         Current version: <span className="font-semibold text-[var(--wt-text-strong)]">{appVersionQuery.data?.version ?? "Unavailable"}</span>
                       </p>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           setIsWhatsNewOpen(true);
                           setIsHelpMenuOpen(false);
@@ -702,7 +707,11 @@ export function AppLayout({ children }: PropsWithChildren) {
                       </button>
                       <button
                         type="button"
-                        onClick={checkForUpdates}
+                        role="menuitem"
+                        onClick={() => {
+                          setIsHelpMenuOpen(false);
+                          checkForUpdates();
+                        }}
                         disabled={checkForUpdateMutation.isPending}
                         className="mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-[var(--wt-text)] transition hover:bg-[var(--wt-surface-hover)] disabled:opacity-60"
                       >
@@ -757,8 +766,18 @@ export function AppLayout({ children }: PropsWithChildren) {
         }}
       />
       {isWhatsNewOpen ? (
-        <div className="fixed inset-0 z-[10001] flex items-center justify-center bg-[var(--wt-overlay)] p-4">
-          <div className="w-full max-w-2xl rounded-xl border border-[var(--wt-border)] bg-[var(--wt-surface)] p-4 shadow-[var(--wt-panel-shadow)]">
+        <div
+          className="fixed inset-0 z-[10001] flex items-center justify-center bg-[var(--wt-overlay)] p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setIsWhatsNewOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="What's New"
+            className="w-full max-w-2xl rounded-xl border border-[var(--wt-border)] bg-[var(--wt-surface)] p-4 shadow-[var(--wt-panel-shadow)]"
+          >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--wt-text-strong)]">What's New</h2>
               <CloseButton label="Close What's New" variant="subtle" onClick={() => setIsWhatsNewOpen(false)} />
