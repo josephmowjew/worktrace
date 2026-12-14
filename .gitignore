@@ -12,6 +12,25 @@ dist
 dist-ssr
 *.local
 
+# Local settings exports
+worktrace-settings-*.json
+
+# Release signature and manifest byproducts
+*.sig
+
+# Tauri signing keys (a literal "~" folder appears when a path is not shell-expanded)
+~/
+.tauri/
+*.key
+
+# Downloaded whisper models and binaries; README documents how to fetch them
+src-tauri/resources/voice/*
+!src-tauri/resources/voice/README.md
+
+# Local agent tooling
+.agents/
+skills-lock.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
