@@ -42,6 +42,7 @@ import { CloseButton } from "../ui/CloseButton";
 import { useSpeech } from "../ui/SpeechProvider";
 import { normalizeVoiceTranscript, parseVoiceCaptureDraft } from "../../lib/voiceCommands";
 import { invalidateWorkEvidence } from "../../lib/api/queryKeys";
+import type { PriorityReminder } from "../../types/priorityReminder";
 import type { VoiceCaptureDraft } from "../../types/voiceCapture";
 import {
   sparcForceSyncAnnouncement,
@@ -586,38 +587,59 @@ export function AppLayout({ children }: PropsWithChildren) {
   }, [navigate, queryClient, repositorySync, settingsQuery.data?.gitAuthorEmail]);
 
   useEffect(() => {
-    if (!experience.isDeveloper || !hasSyncableProjects) {
-      return;
-    }
+    let disposed = false;
+    const disposers: Array<() => void> = [];
+    const track = (registration: Promise<() => void>) => {
+      registration
+        .then((dispose) => {
+          if (disposed) dispose();
+          else disposers.push(dispose);
+        })
+        .catch(() => {});
+    };
 
-    const syncInterval = window.setInterval(
-      () => {
-        if (!repositorySync.isSyncing) {
-          void runRepositorySync({ scope: "auto", announce: false, notify: false });
-        }
-      },
-      5 * 60 * 1000,
+    track(
+      listen<PriorityReminder[]>("scheduler://priority-reminders", (event) => {
+        void queryClient.invalidateQueries({ queryKey: ["priorityReminders"] });
+        const reminders = event.payload ?? [];
+        if (!reminders.length) return;
+        const message =
+          reminders.length === 1
+            ? reminders[0].title
+            : `${reminders.length} top priorities still need attention.`;
+        toast.info("Today focus reminder", message);
+        speech.announce(`Today focus reminder. ${message}`, { category: "nudge" });
+      }),
     );
 
-    return () => window.clearInterval(syncInterval);
-  }, [experience.isDeveloper, hasSyncableProjects, repositorySync.isSyncing, repositorySync, settingsQuery.data?.gitAuthorEmail]);
-
-  useEffect(() => {
-    if (!experience.isDeveloper || !sparcForceAvailable || !sparcForceStatusQuery.data?.connected) {
-      return;
-    }
-
-    const syncInterval = window.setInterval(
-      () => {
-        if (!commandSparcForceSyncMutation.isPending) {
-          commandSparcForceSyncMutation.mutate();
-        }
-      },
-      15 * 60 * 1000,
+    track(
+      listen("scheduler://repositories-synced", () => {
+        void invalidateWorkEvidence(queryClient, {
+          extraQueryKeys: [["projects"], ["recentCommits"], ["topContributors"]],
+        });
+      }),
     );
 
-    return () => window.clearInterval(syncInterval);
-  }, [experience.isDeveloper, commandSparcForceSyncMutation, sparcForceAvailable, sparcForceStatusQuery.data?.connected]);
+    track(
+      listen("scheduler://sparc-force-synced", () => {
+        void queryClient.invalidateQueries({ queryKey: ["sparcForceIntegrationStatus"] });
+        void queryClient.invalidateQueries({ queryKey: ["sparcForceRecords"] });
+        void invalidateWorkEvidence(queryClient);
+      }),
+    );
+
+    track(
+      listen("scheduler://embeddings-updated", () => {
+        void queryClient.invalidateQueries({ queryKey: ["backgroundJobStatus"] });
+        void queryClient.invalidateQueries({ queryKey: ["activity"] });
+      }),
+    );
+
+    return () => {
+      disposed = true;
+      disposers.forEach((dispose) => dispose());
+    };
+  }, [queryClient, speech, toast]);
 
   useEffect(() => {
     if (!isWhatsNewOpen || checkForUpdateMutation.isPending || checkForUpdateMutation.data) {

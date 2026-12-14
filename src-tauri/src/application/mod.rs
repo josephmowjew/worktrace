@@ -19,6 +19,7 @@ pub mod projects;
 pub mod report_ai;
 pub mod reports;
 pub mod repositories;
+pub mod scheduler;
 pub mod settings;
 pub mod sparc_force;
 pub mod task_attachments;
