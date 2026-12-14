@@ -129,6 +129,11 @@ impl CommitTaskService {
                     already_created: true,
                 });
             }
+
+            link_repository
+                .delete(&link.id)
+                .await
+                .map_err(CommitTaskServiceError::Database)?;
         }
 
         let task = weekly_task_repository
@@ -268,7 +273,9 @@ impl<'a> CommitTaskSynthesizer<'a> {
         }
         if follow_up || release_review || test_risk {
             confidence += 0.05;
-            rationale.push("Detected review, release, or follow-up language in commit evidence".to_string());
+            rationale.push(
+                "Detected review, release, or follow-up language in commit evidence".to_string(),
+            );
         }
         if self.group.is_some() {
             confidence += 0.12;
@@ -306,7 +313,8 @@ impl<'a> CommitTaskSynthesizer<'a> {
             .map(|section| format!("{}: {}", section.label, section.body))
             .collect::<Vec<_>>()
             .join("\n\n");
-        let quality_warnings = quality_warnings(&selected_title, &subject, generated_heavy, &modules);
+        let quality_warnings =
+            quality_warnings(&selected_title, &subject, generated_heavy, &modules);
         let draft = CreateWeeklyTaskInput {
             project_id: self.commit.project_id.clone(),
             task_type: if follow_up || release_review || test_risk {
@@ -375,7 +383,12 @@ impl<'a> CommitTaskSynthesizer<'a> {
             body: group_summary
                 .map(|summary| summary.trim().trim_end_matches('.').to_string())
                 .filter(|summary| !summary.is_empty())
-                .unwrap_or_else(|| format!("{} based on commit evidence", selected_title.trim_end_matches('.'))),
+                .unwrap_or_else(|| {
+                    format!(
+                        "{} based on commit evidence",
+                        selected_title.trim_end_matches('.')
+                    )
+                }),
         });
         if let Some(domain) = modules.first().or_else(|| change_types.first()) {
             sections.push(CommitTaskDescriptionSection {
@@ -387,8 +400,20 @@ impl<'a> CommitTaskSynthesizer<'a> {
             });
         }
         let mut evidence = Vec::new();
-        evidence.push(format!("commit {}", self.commit.commit_hash.as_deref().map(short_hash).unwrap_or("unknown")));
-        if let Some(branch) = self.commit.branch.as_deref().filter(|value| !value.is_empty()) {
+        evidence.push(format!(
+            "commit {}",
+            self.commit
+                .commit_hash
+                .as_deref()
+                .map(short_hash)
+                .unwrap_or("unknown")
+        ));
+        if let Some(branch) = self
+            .commit
+            .branch
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
             evidence.push(format!("branch {branch}"));
         }
         if let Some(group) = self.group {
@@ -546,11 +571,7 @@ impl<'a> CommitTaskNarrativeSynthesizer<'a> {
         if let Some(branch) = self.branch.filter(|branch| strong_branch_phrase(branch)) {
             candidates.push(self.candidate(
                 "branch_phrase",
-                title_case_first(&format!(
-                    "{} {}",
-                    self.action,
-                    clean_branch_phrase(branch)
-                )),
+                title_case_first(&format!("{} {}", self.action, clean_branch_phrase(branch))),
                 0.68,
                 "Candidate from branch phrase",
             ));
@@ -577,7 +598,8 @@ impl<'a> CommitTaskNarrativeSynthesizer<'a> {
                 .then_with(|| strategy_rank(&right.strategy).cmp(&strategy_rank(&left.strategy)))
                 .then_with(|| left.title.cmp(&right.title))
         });
-        candidates.dedup_by(|left, right| normalize_title(&left.title) == normalize_title(&right.title));
+        candidates
+            .dedup_by(|left, right| normalize_title(&left.title) == normalize_title(&right.title));
         candidates.truncate(5);
         candidates
     }
@@ -606,8 +628,9 @@ impl<'a> CommitTaskNarrativeSynthesizer<'a> {
             "branch_phrase" => 0.04,
             _ => 0.0,
         };
-        let score = (base_score + support_bonus + strategy_bonus - generic_penalty - too_long_penalty)
-            .clamp(0.12, 0.98);
+        let score =
+            (base_score + support_bonus + strategy_bonus - generic_penalty - too_long_penalty)
+                .clamp(0.12, 0.98);
         let mut rationale = vec![reason.to_string()];
         if support_bonus > 0.0 {
             rationale.push("Supported by local evidence terms".to_string());
@@ -810,7 +833,8 @@ fn quality_warnings(
         warnings.push("Selected title is weak; review before creating the task".to_string());
     }
     if subject.split_whitespace().count() <= 2 {
-        warnings.push("Commit subject is terse, so the draft leans on secondary evidence".to_string());
+        warnings
+            .push("Commit subject is terse, so the draft leans on secondary evidence".to_string());
     }
     if generated_heavy {
         warnings.push("Commit evidence is generated-file heavy".to_string());
@@ -820,7 +844,8 @@ fn quality_warnings(
         .is_some_and(|module| normalize_title(selected_title).contains(&normalize_title(module)))
         && selected_title.to_lowercase().ends_with(" work")
     {
-        warnings.push("Title is module-heavy and may need a more outcome-focused wording".to_string());
+        warnings
+            .push("Title is module-heavy and may need a more outcome-focused wording".to_string());
     }
     warnings
 }
@@ -869,7 +894,10 @@ fn generic_title_word(value: &&str) -> bool {
     )
 }
 
-fn title_support_score(normalized_title: &str, synthesizer: &CommitTaskNarrativeSynthesizer<'_>) -> f64 {
+fn title_support_score(
+    normalized_title: &str,
+    synthesizer: &CommitTaskNarrativeSynthesizer<'_>,
+) -> f64 {
     let evidence = normalize_title(&format!(
         "{} {} {} {} {}",
         synthesizer.subject,
@@ -1188,6 +1216,9 @@ mod tests {
         .synthesize();
 
         assert_eq!(synthesized.selected_title_strategy, "commit_subject");
-        assert!(synthesized.draft.title.contains("duplicate linked commit tasks"));
+        assert!(synthesized
+            .draft
+            .title
+            .contains("duplicate linked commit tasks"));
     }
 }

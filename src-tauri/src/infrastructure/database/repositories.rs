@@ -4327,10 +4327,21 @@ impl<'a> ManualLogRepository<'a> {
     }
 
     pub async fn delete(&self, id: &str) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        // Focus sessions keep an optional link to the journal note they created.
+        // Detach it so deleting the note cannot fail on the foreign key.
+        sqlx::query("UPDATE focus_sessions SET manual_log_id = NULL WHERE manual_log_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+
         let result = sqlx::query("DELETE FROM manual_logs WHERE id = ?1")
             .bind(id)
-            .execute(self.pool)
+            .execute(&mut *tx)
             .await?;
+
+        tx.commit().await?;
 
         Ok(result.rows_affected() > 0)
     }
@@ -6150,10 +6161,37 @@ impl<'a> WeeklyTaskRepository<'a> {
     }
 
     pub async fn delete(&self, id: &str) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        // Plans and focus sessions reference tasks without a cascade. Detach
+        // those references first so deleting a task never fails on a foreign key.
+        sqlx::query("DELETE FROM daily_plan_items WHERE weekly_task_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE daily_plans SET current_task_id = NULL WHERE current_task_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE daily_plans SET suggested_task_id = NULL WHERE suggested_task_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE focus_sessions SET task_id = NULL WHERE task_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM weekly_task_source_links WHERE weekly_task_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+
         let result = sqlx::query("DELETE FROM weekly_tasks WHERE id = ?1")
             .bind(id)
-            .execute(self.pool)
+            .execute(&mut *tx)
             .await?;
+
+        tx.commit().await?;
 
         Ok(result.rows_affected() > 0)
     }
@@ -6221,6 +6259,15 @@ impl<'a> WeeklyTaskSourceLinkRepository<'a> {
         .await?;
 
         Ok(row.map(weekly_task_source_link_from_row))
+    }
+
+    pub async fn delete(&self, id: &str) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query("DELETE FROM weekly_task_source_links WHERE id = ?1")
+            .bind(id)
+            .execute(self.pool)
+            .await?;
+
+        Ok(result.rows_affected() > 0)
     }
 
     pub async fn create(
@@ -11412,6 +11459,55 @@ mod tests {
         assert!(links.create(&link).await.is_err());
     }
 
+    #[tokio::test]
+    async fn deleting_weekly_task_removes_commit_source_link() {
+        let pool = test_pool().await;
+        let project = create_project(&pool).await;
+        let weekly_tasks = WeeklyTaskRepository::new(&pool);
+        let links = WeeklyTaskSourceLinkRepository::new(&pool);
+        let task = weekly_tasks
+            .create(CreateWeeklyTaskInput {
+                project_id: Some(project.id.clone()),
+                task_type: WeeklyTaskType::CompletedChecklist,
+                status: Some(WeeklyTaskStatus::Completed),
+                title: "Complete commit task drafting".to_string(),
+                details: None,
+                week_start_date: "2026-06-08".to_string(),
+                target_date: None,
+                completed_at: Some("2026-06-10".to_string()),
+                priority: Some(WeeklyTaskPriority::Normal),
+                included_in_report: Some(true),
+                progress_percent: None,
+                estimated_minutes: None,
+            })
+            .await
+            .expect("create task");
+        let link = links
+            .create(&WeeklyTaskSourceLink {
+                id: String::new(),
+                weekly_task_id: task.id.clone(),
+                source_type: "commit".to_string(),
+                project_id: project.id.clone(),
+                commit_hash: "1234567890abcdef1234567890abcdef12345678".to_string(),
+                activity_id: "commit_activity_1".to_string(),
+                summary_snapshot: "feat: commit task drafting".to_string(),
+                confidence: Some(0.82),
+                confidence_label: Some("strong".to_string()),
+                rationale_json: Some(r#"["test"]"#.to_string()),
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .await
+            .expect("create source link");
+
+        assert!(weekly_tasks.delete(&task.id).await.expect("delete task"));
+
+        let existing = links
+            .find_by_commit(&project.id, &link.commit_hash)
+            .await
+            .expect("find source link");
+        assert!(existing.is_none());
+    }
     #[tokio::test]
     async fn archived_project_activity_is_hidden_from_operational_lists() {
         let pool = test_pool().await;
