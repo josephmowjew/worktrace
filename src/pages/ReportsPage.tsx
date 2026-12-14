@@ -179,6 +179,11 @@ export function ReportsPage() {
     }
   }, [settingsQuery.data]);
 
+  const selectedAiProvider = reportAiStatusQuery.data?.providers.find(
+    (provider) => provider.provider === reportAiProvider,
+  );
+  const aiActionsAvailable = reportAiStatusQuery.data ? selectedAiProvider?.available === true : true;
+
   const generateMutation = useMutation({
     mutationFn: () =>
       generateReport({
@@ -531,7 +536,7 @@ export function ReportsPage() {
                 value={reportAiProvider}
                 onChange={(value) => setReportAiProvider(value as ReportAiProvider)}
                 options={[
-                  { value: "local_llama_cpp", label: "Local llama.cpp", icon: FileText },
+                  { value: "local_llama_cpp", label: reportAiStatusQuery.data?.providers.find((provider) => provider.provider === "local_llama_cpp")?.available ? "Local llama.cpp" : "Local llama.cpp (unavailable)", icon: FileText },
                   { value: "openrouter_free", label: "OpenRouter free", icon: Sparkles },
                   { value: "groq", label: "Groq", icon: Sparkles },
                   { value: "nvidia_build", label: "NVIDIA Build", icon: Sparkles },
@@ -541,6 +546,11 @@ export function ReportsPage() {
               <p className="mt-2 text-[11px] leading-5 text-slate-500">
                 {providerStatus(reportAiStatusQuery.data, reportAiProvider)}
               </p>
+              {reportAiStatusQuery.data && !aiActionsAvailable ? (
+                <p className="mt-1 text-[11px] leading-5 text-orange-300">
+                  AI actions are disabled for this provider. Connect an online provider in Settings to use polish and readiness analysis.
+                </p>
+              ) : null}
             </div>
 
             ) : <p className="text-[11px] leading-5 text-[var(--wt-text-muted)]">Reports use items marked for reporting. Enable previously excluded items to also use tasks you captured before turning reports on.</p>}
@@ -575,8 +585,8 @@ export function ReportsPage() {
             <ActionMenu label="Report actions">
               <Button variant="ghost" onClick={exportMarkdown} disabled={!content.trim()}><Download size={14} />Export Markdown</Button>
               {experience.isDeveloper ? <>
-                <Button variant="ghost" onClick={() => readinessMutation.mutate()} disabled={readinessMutation.isPending}>{readinessMutation.isPending ? "Analyzing..." : reportAiProvider === "local_llama_cpp" ? "Analyze readiness locally" : `Analyze online (${reportAiProvider})`}</Button>
-                <Button variant="ghost" onClick={() => polishMutation.mutate()} disabled={!content.trim() || polishMutation.isPending || Boolean(activePolishStreamId)}>{reportAiProvider === "local_llama_cpp" ? "Polish locally" : `Polish online (${reportAiProvider})`}</Button>
+                <Button variant="ghost" onClick={() => readinessMutation.mutate()} disabled={!aiActionsAvailable || readinessMutation.isPending}>{readinessMutation.isPending ? "Analyzing..." : reportAiProvider === "local_llama_cpp" ? "Analyze readiness locally" : `Analyze online (${reportAiProvider})`}</Button>
+                <Button variant="ghost" onClick={() => polishMutation.mutate()} disabled={!aiActionsAvailable || !content.trim() || polishMutation.isPending || Boolean(activePolishStreamId)}>{reportAiProvider === "local_llama_cpp" ? "Polish locally" : `Polish online (${reportAiProvider})`}</Button>
               </> : null}
             </ActionMenu>
             {polishMutation.isPending || activePolishStreamId ? <Button onClick={() => cancelPolishMutation.mutate()} disabled={!activePolishStreamId || cancelPolishMutation.isPending || polishCancelled}><X size={14} />{cancelPolishMutation.isPending || polishCancelled ? "Cancelling..." : "Cancel polish"}</Button> : null}
