@@ -79,6 +79,24 @@ describe("progressive Developer workflows", () => {
     expect(screen.getByRole("button", { name: "Plan your day", expanded: true })).toBeInTheDocument();
   });
 
+  it("surfaces earlier unfinished work without requiring a click when nothing is in progress", async () => {
+    // Older open tasks land in "Earlier unfinished work". 0.2 wrapped that list in a
+    // collapsed disclosure, so upgrading users saw an empty day and concluded their
+    // old work was gone.
+    const older = { ...task, id: "older", title: "Unfinished from last month", weekStartDate: "2020-01-01", targetDate: null, status: "todo" as const };
+    api.tasks.mockResolvedValue([older]);
+
+    mount(<TodayPage />);
+
+    const trigger = await screen.findByRole("button", { name: /Earlier unfinished work/ });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    // The list must be rendered, not merely present in collapsed markup.
+    const region = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+    expect(region).not.toBeNull();
+    expect(region).not.toHaveAttribute("hidden");
+    expect(within(region as HTMLElement).getByText("Unfinished from last month")).toBeInTheDocument();
+  });
+
   it("retains a failed quick task draft and saves with title-only defaults", async () => {
     const add = vi.fn().mockRejectedValueOnce(new Error("Database busy")).mockResolvedValueOnce(task);
     mount(<TodayQuickAddBar projects={[]} todayDate={day} onAdd={add} />);

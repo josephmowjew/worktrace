@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { PropsWithChildren } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emit, listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -29,13 +29,15 @@ import {
   checkForAppUpdate,
   getAppVersion,
   getReleaseNotes,
-  installAppUpdate,
 } from "../../lib/api/appUpdates";
+import { useBackgroundUpdate } from "../../hooks/useBackgroundUpdate";
+import { UpdateReadyDialog } from "../ui/UpdateReadyDialog";
 import { useWeekRange } from "../../hooks/useWeekRange";
 import { useExperience } from "../../features/experience/useExperience";
 import { TitleBar } from "./TitleBar";
 import { WorkspaceNavigation, workspaceRoute } from "./WorkspaceNavigation";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
+import { useDismissOnOutsideClick } from "../../hooks/useDismissOnOutsideClick";
 import { useToast } from "../ui/ToastProvider";
 import { CommandPalette, createBaseCommandActions } from "../ui/CommandPalette";
 import { CloseButton } from "../ui/CloseButton";
@@ -63,6 +65,8 @@ export function AppLayout({ children }: PropsWithChildren) {
   const repositorySync = useRepositorySync();
   const importInputRef = useRef<HTMLInputElement>(null);
   const voiceCommandHandlerRef = useRef<() => void>(() => {});
+  const helpMenuRef = useRef<HTMLDivElement>(null);
+  const helpMenuId = useId();
   const weekRange = useWeekRange();
   const [isWidgetWindow, setIsWidgetWindow] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -211,7 +215,7 @@ export function AppLayout({ children }: PropsWithChildren) {
     },
   });
   const checkForUpdateMutation = useMutation({ mutationFn: checkForAppUpdate });
-  const installUpdateMutation = useMutation({ mutationFn: installAppUpdate });
+  const backgroundUpdate = useBackgroundUpdate();
   const settings = settingsQuery.data;
   const sparcForceAvailable = Boolean(
     settings?.sparcForceAddonEnabled ||
@@ -228,6 +232,7 @@ export function AppLayout({ children }: PropsWithChildren) {
   const isDesktopRuntime = Boolean((window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
 
   useEscapeKey(() => { setIsHelpMenuOpen(false); setIsWhatsNewOpen(false); }, isHelpMenuOpen || isWhatsNewOpen);
+  useDismissOnOutsideClick(helpMenuRef, isHelpMenuOpen, () => setIsHelpMenuOpen(false));
   useEscapeKey(() => setIsNavigationOpen(false), isNavigationOpen && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 900px)").matches);
 
   useEffect(() => {
@@ -244,22 +249,43 @@ export function AppLayout({ children }: PropsWithChildren) {
   const releaseNotes = useMemo(() => {
     const localReleases = releaseNotesQuery.data?.releases ?? [];
     const update = checkForUpdateMutation.data;
-    if (update?.status !== "available" || !update.latestVersion || !update.body) {
+    const readyVersion =
+      update?.status === "available" ? update.latestVersion : backgroundUpdate.stagedUpdate?.version;
+    const readyNotes =
+      update?.status === "available" ? update.notes : backgroundUpdate.stagedUpdate?.notes;
+    const readyPubDate =
+      update?.status === "available" ? update.pubDate : backgroundUpdate.stagedUpdate?.pubDate ?? null;
+
+    if (!readyVersion || !readyNotes) {
       return localReleases;
     }
 
-    const updateRelease = {
-      version: update.latestVersion,
-      publishedAt: update.pubDate,
-      notes: update.body,
-    };
     return [
-      updateRelease,
-      ...localReleases.filter((release) => release.version !== update.latestVersion),
+      { version: readyVersion, publishedAt: readyPubDate, notes: readyNotes },
+      ...localReleases.filter((release) => release.version !== readyVersion),
     ];
-  }, [checkForUpdateMutation.data, releaseNotesQuery.data?.releases]);
+  }, [checkForUpdateMutation.data, backgroundUpdate.stagedUpdate, releaseNotesQuery.data?.releases]);
   const activeFocusSession = activeFocusQuery.data ?? null;
   const isFocusModeActive = experience.isDeveloper && Boolean(activeFocusSession);
+
+  function checkForUpdates() {
+    checkForUpdateMutation.mutate(undefined, {
+      onSuccess: (result) => {
+        if (result.status === "available") {
+          // The backend downloaded it during the check, so the prompt is actionable.
+          backgroundUpdate.show();
+          toast.success("Update ready", `Version ${result.latestVersion ?? "new"} is downloaded and ready to install.`);
+        } else if (result.status === "up_to_date") {
+          toast.info("Up to date", `You are on ${result.currentVersion}.`);
+        } else {
+          toast.error("Update check failed", result.error ?? "Could not check for updates.");
+        }
+      },
+      onError: (error) => {
+        toast.error("Update check failed", error instanceof Error ? error.message : "Could not check for updates.");
+      },
+    });
+  }
 
   function openProjectsWorkspaceScan() {
     navigate("/projects", { state: { openWorkspaceScan: true } });
@@ -660,15 +686,16 @@ export function AppLayout({ children }: PropsWithChildren) {
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {speech.isVoiceCommandAvailable ? <button type="button" className="wt-shell-icon" onClick={() => void handleVoiceCommand()} disabled={speech.status === "transcribing"} aria-label={speech.status === "listening" ? "Stop voice capture" : "Voice capture"} title="Voice capture (Ctrl + Shift + M)">{speech.status === "listening" ? <Square size={15} /> : <Mic size={15} />}</button> : null}
-                <div className="relative">
-                  <button type="button" className="wt-shell-icon" aria-label="Help and updates" aria-expanded={isHelpMenuOpen} onClick={() => setIsHelpMenuOpen((open) => !open)}><HelpCircle size={15} /></button>
+                <div ref={helpMenuRef} className="relative">
+                  <button type="button" className="wt-shell-icon" aria-label="Help and updates" aria-haspopup="menu" aria-expanded={isHelpMenuOpen} aria-controls={helpMenuId} onClick={() => setIsHelpMenuOpen((open) => !open)}><HelpCircle size={15} /></button>
                   {isHelpMenuOpen ? (
-                    <div className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-[var(--wt-border)] bg-[var(--wt-surface)] p-2 shadow-[var(--wt-panel-shadow)]">
+                    <div id={helpMenuId} role="menu" aria-label="Help and updates" className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-[var(--wt-border)] bg-[var(--wt-surface)] p-2 shadow-[var(--wt-panel-shadow)]">
                       <p className="rounded-lg px-2 py-1.5 text-[11px] text-[var(--wt-text-muted)]">
                         Current version: <span className="font-semibold text-[var(--wt-text-strong)]">{appVersionQuery.data?.version ?? "Unavailable"}</span>
                       </p>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           setIsWhatsNewOpen(true);
                           setIsHelpMenuOpen(false);
@@ -680,22 +707,11 @@ export function AppLayout({ children }: PropsWithChildren) {
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          checkForUpdateMutation.mutate(undefined, {
-                            onSuccess: (result) => {
-                              if (result.status === "available") {
-                                toast.success("Update available", `Version ${result.latestVersion ?? "new"} is ready.`);
-                              } else if (result.status === "up_to_date") {
-                                toast.info("Up to date", `You are on ${result.currentVersion}.`);
-                              } else {
-                                toast.error("Update check failed", result.body ?? "Could not check for updates.");
-                              }
-                            },
-                            onError: (error) => {
-                              toast.error("Update check failed", error instanceof Error ? error.message : "Could not check for updates.");
-                            },
-                          })
-                        }
+                        role="menuitem"
+                        onClick={() => {
+                          setIsHelpMenuOpen(false);
+                          checkForUpdates();
+                        }}
                         disabled={checkForUpdateMutation.isPending}
                         className="mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-[var(--wt-text)] transition hover:bg-[var(--wt-surface-hover)] disabled:opacity-60"
                       >
@@ -750,8 +766,18 @@ export function AppLayout({ children }: PropsWithChildren) {
         }}
       />
       {isWhatsNewOpen ? (
-        <div className="fixed inset-0 z-[10001] flex items-center justify-center bg-[var(--wt-overlay)] p-4">
-          <div className="w-full max-w-2xl rounded-xl border border-[var(--wt-border)] bg-[var(--wt-surface)] p-4 shadow-[var(--wt-panel-shadow)]">
+        <div
+          className="fixed inset-0 z-[10001] flex items-center justify-center bg-[var(--wt-overlay)] p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setIsWhatsNewOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="What's New"
+            className="w-full max-w-2xl rounded-xl border border-[var(--wt-border)] bg-[var(--wt-surface)] p-4 shadow-[var(--wt-panel-shadow)]"
+          >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--wt-text-strong)]">What's New</h2>
               <CloseButton label="Close What's New" variant="subtle" onClick={() => setIsWhatsNewOpen(false)} />
@@ -771,44 +797,37 @@ export function AppLayout({ children }: PropsWithChildren) {
             <div className="mt-3 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  checkForUpdateMutation.mutate(undefined, {
-                    onSuccess: (result) => {
-                      if (result.status === "available") {
-                        toast.success("Update available", `Version ${result.latestVersion ?? "new"} is ready.`);
-                      } else if (result.status === "up_to_date") {
-                        toast.info("Up to date", `You are on ${result.currentVersion}.`);
-                      } else {
-                        toast.error("Update check failed", result.body ?? "Could not check for updates.");
-                      }
-                    },
-                  })
-                }
-                className="rounded-lg border border-[var(--wt-border)] px-3 py-2 text-xs text-[var(--wt-text)] hover:bg-[var(--wt-surface-hover)]"
+                onClick={checkForUpdates}
+                disabled={checkForUpdateMutation.isPending}
+                className="rounded-lg border border-[var(--wt-border)] px-3 py-2 text-xs text-[var(--wt-text)] hover:bg-[var(--wt-surface-hover)] disabled:opacity-60"
               >
-                Check for updates
+                {checkForUpdateMutation.isPending ? "Checking..." : "Check for updates"}
               </button>
-              <button
-                type="button"
-                onClick={() =>
-                  installUpdateMutation.mutate(undefined, {
-                    onSuccess: (installed) => {
-                      if (!installed) {
-                        toast.info("No update available");
-                      }
-                    },
-                    onError: (error) => {
-                      toast.error("Update install failed", error instanceof Error ? error.message : "Could not install update.");
-                    },
-                  })
-                }
-                className="rounded-lg border border-blue-500/30 bg-blue-600 px-3 py-2 text-xs text-white hover:bg-blue-500"
-              >
-                Install update
-              </button>
+              {backgroundUpdate.stagedUpdate ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsWhatsNewOpen(false);
+                    backgroundUpdate.install();
+                  }}
+                  disabled={backgroundUpdate.isInstalling}
+                  className="rounded-lg border border-blue-500/30 bg-blue-600 px-3 py-2 text-xs text-white hover:bg-blue-500 disabled:opacity-60"
+                >
+                  {backgroundUpdate.isInstalling ? "Restarting..." : "Restart and update"}
+                </button>
+              ) : null}
             </div>
           </div>
         </div>
+      ) : null}
+      {backgroundUpdate.isPromptVisible && backgroundUpdate.stagedUpdate ? (
+        <UpdateReadyDialog
+          update={backgroundUpdate.stagedUpdate}
+          isInstalling={backgroundUpdate.isInstalling}
+          installError={backgroundUpdate.installError}
+          onInstall={() => void backgroundUpdate.install()}
+          onDismiss={backgroundUpdate.dismiss}
+        />
       ) : null}
     </div>
   );

@@ -1,19 +1,8 @@
-use tauri::State;
-use tauri_plugin_updater::UpdaterExt;
-
 use crate::application::app_updates::{self, ReleaseNotesPayload};
+use crate::application::update_manager::{
+    self, UpdateEventPayload, UpdateStatusSnapshot,
+};
 use crate::interface::dto::app_result::AppResult;
-use crate::AppState;
-
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateCheckResult {
-    pub status: String,
-    pub current_version: String,
-    pub latest_version: Option<String>,
-    pub body: Option<String>,
-    pub pub_date: Option<String>,
-}
 
 #[tauri::command]
 pub async fn get_app_version(
@@ -29,75 +18,57 @@ pub async fn get_release_notes(
     Ok(AppResult::ok(app_updates::fallback_release_notes(&app)))
 }
 
+/// Reports whether an update is already downloaded (or in flight). Lets a
+/// window that opened after the background check show the restart prompt too.
+#[tauri::command]
+pub async fn get_update_status(
+    app: tauri::AppHandle,
+) -> Result<AppResult<UpdateStatusSnapshot>, String> {
+    Ok(AppResult::ok(update_manager::staged_snapshot(&app)))
+}
+
+/// Manual "check for updates": checks, downloads, and reports readiness in one
+/// step. The UI keeps its existing three-state contract (available, up_to_date,
+/// error) so the Help menu keeps working.
 #[tauri::command]
 pub async fn check_for_app_update(
     app: tauri::AppHandle,
-    _state: State<'_, AppState>,
-) -> Result<AppResult<UpdateCheckResult>, String> {
+) -> Result<AppResult<UpdateEventPayload>, String> {
     let current_version = app.package_info().version.to_string();
-    let updater = match app.updater() {
-        Ok(updater) => updater,
-        Err(error) => {
-            return Ok(AppResult::ok(UpdateCheckResult {
-                status: "error".to_string(),
-                current_version,
-                latest_version: None,
-                body: Some(error.to_string()),
-                pub_date: None,
-            }))
-        }
-    };
 
-    match updater.check().await {
-        Ok(Some(update)) => Ok(AppResult::ok(UpdateCheckResult {
+    match update_manager::check_and_stage(&app).await {
+        Ok(Some(info)) => Ok(AppResult::ok(UpdateEventPayload {
             status: "available".to_string(),
-            current_version,
-            latest_version: Some(update.version.clone()),
-            body: update.body.clone(),
-            pub_date: update.date.map(|d| d.to_string()),
+            current_version: info.current_version,
+            latest_version: Some(info.version),
+            notes: info.notes,
+            pub_date: info.pub_date,
+            error: None,
         })),
-        Ok(None) => Ok(AppResult::ok(UpdateCheckResult {
+        Ok(None) => Ok(AppResult::ok(UpdateEventPayload {
             status: "up_to_date".to_string(),
             current_version,
             latest_version: None,
-            body: None,
+            notes: None,
             pub_date: None,
+            error: None,
         })),
-        Err(error) => Ok(AppResult::ok(UpdateCheckResult {
+        Err(error) => Ok(AppResult::ok(UpdateEventPayload {
             status: "error".to_string(),
             current_version,
             latest_version: None,
-            body: Some(error.to_string()),
+            notes: None,
             pub_date: None,
+            error: Some(error),
         })),
     }
 }
 
+/// Installs the update that was already downloaded in the background.
 #[tauri::command]
 pub async fn install_app_update(app: tauri::AppHandle) -> Result<AppResult<bool>, String> {
-    let updater = match app.updater() {
-        Ok(updater) => updater,
-        Err(error) => return Ok(AppResult::err("UPDATER_UNAVAILABLE", error.to_string())),
-    };
-
-    let Some(update) = (match updater.check().await {
-        Ok(update) => update,
-        Err(error) => {
-            return Ok(AppResult::err(
-                "UPDATE_CHECK_FAILED",
-                format!("Could not check for update before install: {error}"),
-            ))
-        }
-    }) else {
-        return Ok(AppResult::ok(false));
-    };
-
-    if let Err(error) = update.download_and_install(|_, _| {}, || {}).await {
-        return Ok(AppResult::err(
-            "UPDATE_INSTALL_FAILED",
-            format!("Could not install update: {error}"),
-        ));
+    match update_manager::apply_staged(&app) {
+        Ok(()) => Ok(AppResult::ok(true)),
+        Err(error) => Ok(AppResult::err("UPDATE_INSTALL_FAILED", error)),
     }
-
-    app.restart();
 }

@@ -119,7 +119,8 @@ impl ProjectService {
         repository: &ProjectRepository<'_>,
         id: &str,
         mut input: UpdateProjectInput,
-    ) -> Result<Option<Project>, sqlx::Error> {
+    ) -> Result<Option<Project>, ProjectServiceError> {
+        validate_status(input.status.as_deref())?;
         if input
             .github_url
             .as_deref()
@@ -131,7 +132,10 @@ impl ProjectService {
                 input.github_url = detect_github_remote(repo_path);
             }
         }
-        repository.update(id, input).await
+        repository
+            .update(id, input)
+            .await
+            .map_err(ProjectServiceError::Database)
     }
 
     pub async fn archive(
@@ -192,6 +196,15 @@ fn normalize_github_url(value: &str) -> Option<String> {
 pub enum ProjectServiceError {
     Validation(String),
     Database(sqlx::Error),
+}
+
+fn validate_status(status: Option<&str>) -> Result<(), ProjectServiceError> {
+    match status {
+        None | Some("active") | Some("archived") => Ok(()),
+        Some(_) => Err(ProjectServiceError::Validation(
+            "Project status must be active or archived".to_string(),
+        )),
+    }
 }
 
 async fn load_project(

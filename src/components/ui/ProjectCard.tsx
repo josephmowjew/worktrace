@@ -1,5 +1,6 @@
 import {
   Archive,
+  ArchiveRestore,
   Code2,
   ExternalLink,
   GitBranch,
@@ -82,12 +83,16 @@ export function ProjectCard({
   workspaceName,
   onEdit,
   onArchive,
+  onRestore,
+  isRestoring = false,
 }: {
   project: Project;
   stats?: ProjectStats;
   workspaceName?: string;
   onEdit: () => void;
   onArchive: () => void;
+  onRestore?: () => void;
+  isRestoring?: boolean;
 }) {
   const navigate = useNavigate();
   const Icon = getCategoryIcon(project.projectType);
@@ -166,14 +171,27 @@ export function ProjectCard({
             >
               Edit
             </button>
-            {project.status === "active" && (
+            {project.status === "active" ? (
               <button
                 onClick={onArchive}
+                title="Archive repository"
+                aria-label={`Archive ${project.name}`}
                 className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-orange-300/80 transition-colors hover:bg-orange-500/10 hover:text-orange-200"
               >
                 <Archive className="h-3.5 w-3.5" />
               </button>
-            )}
+            ) : onRestore ? (
+              <button
+                onClick={onRestore}
+                disabled={isRestoring}
+                title="Restore repository"
+                aria-label={`Restore ${project.name}`}
+                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-emerald-300/90 transition-colors hover:bg-emerald-500/10 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <ArchiveRestore className="h-3.5 w-3.5" />
+                {isRestoring ? "Restoring" : "Restore"}
+              </button>
+            ) : null}
           </div>
         </div>
 

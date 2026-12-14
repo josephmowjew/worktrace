@@ -30,6 +30,10 @@ export function archiveProject(id: string) {
   return callCommand<Project>("archive_project", { id });
 }
 
+export function restoreProject(id: string) {
+  return callCommand<Project>("update_project", { id, input: { status: "active" } });
+}
+
 export function validateRepoPath(path: string) {
   return callCommand<boolean>("validate_repo_path", { path });
 }

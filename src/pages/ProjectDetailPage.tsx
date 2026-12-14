@@ -28,6 +28,7 @@ import {
   getProjectStats,
   getTopContributors,
   archiveProject,
+  restoreProject,
   listGitRefs,
   listGitWorktrees,
   getProjectGitFocus,
@@ -332,6 +333,17 @@ export function ProjectDetailPage() {
     },
   });
 
+  const restoreMutation = useMutation({
+    mutationFn: () => restoreProject(projectId!),
+    onSuccess: async (restoredProject) => {
+      await invalidateProjectViews(queryClient, projectId);
+      toast.success("Project restored", `${restoredProject.name} is visible in active workflows again.`);
+    },
+    onError: (error) => {
+      toast.error("Restore failed", error instanceof Error ? error.message : "Could not restore project.");
+    },
+  });
+
   const saveProjectMutation = useMutation({
     mutationFn: (input: CreateProjectInput) => updateProject(projectId!, input),
     onSuccess: async (updatedProject) => {
@@ -516,6 +528,8 @@ export function ProjectDetailPage() {
           setIsEditFormOpen(true);
         }}
         onArchive={() => archiveMutation.mutate()}
+        onRestore={() => restoreMutation.mutate()}
+        isRestoring={restoreMutation.isPending}
       />
 
       <div

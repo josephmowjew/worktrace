@@ -79,6 +79,7 @@ pub fn handlers() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sy
         activity_groups::record_activity_group_title_feedback,
         app_updates::get_app_version,
         app_updates::get_release_notes,
+        app_updates::get_update_status,
         app_updates::check_for_app_update,
         app_updates::install_app_update,
         activity::get_activity_heatmap,

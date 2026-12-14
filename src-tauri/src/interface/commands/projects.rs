@@ -48,7 +48,12 @@ pub async fn update_project(
         match ProjectService::update(&repository, &id, input).await {
             Ok(Some(project)) => AppResult::ok(project),
             Ok(None) => AppResult::err("PROJECT_NOT_FOUND", "Project was not found"),
-            Err(error) => AppResult::err("DATABASE_ERROR", error.to_string()),
+            Err(ProjectServiceError::Validation(message)) => {
+                AppResult::err("VALIDATION_ERROR", message)
+            }
+            Err(ProjectServiceError::Database(error)) => {
+                AppResult::err("DATABASE_ERROR", error.to_string())
+            }
         },
     )
 }

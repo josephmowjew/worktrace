@@ -23,6 +23,7 @@ use tauri_plugin_global_shortcut::ShortcutState;
 
 pub struct AppState {
     pub database: Database,
+    pub update_manager: application::update_manager::UpdateManager,
     pub cancelled_report_ai_streams: Mutex<HashSet<String>>,
     pub git_sync_lock: tokio::sync::Mutex<()>,
     pub sparc_force_auth_lock: tokio::sync::Mutex<()>,
@@ -89,6 +90,7 @@ pub fn run() {
 
             app.manage(AppState {
                 database,
+                update_manager: application::update_manager::UpdateManager::new(),
                 cancelled_report_ai_streams: Mutex::new(HashSet::new()),
                 git_sync_lock: tokio::sync::Mutex::new(()),
                 sparc_force_auth_lock: tokio::sync::Mutex::new(()),
@@ -156,6 +158,10 @@ pub fn run() {
             if launched_in_background && settings.start_minimized_to_tray {
                 let _ = hide_main_window_inner(&app_handle);
             }
+
+            // Check for updates in the background: the app notices a new release,
+            // downloads it, and only asks for a restart when it is ready.
+            application::update_manager::spawn_background_check(app_handle.clone());
 
             Ok(())
         })
