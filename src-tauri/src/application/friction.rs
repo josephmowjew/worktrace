@@ -876,7 +876,11 @@ fn repeated_issue_insights(
     repeated.sort_by(|a, b| {
         repeated_score(&b.1)
             .cmp(&repeated_score(&a.1))
-            .then_with(|| b.0.split_whitespace().count().cmp(&a.0.split_whitespace().count()))
+            .then_with(|| {
+                b.0.split_whitespace()
+                    .count()
+                    .cmp(&a.0.split_whitespace().count())
+            })
             .then_with(|| a.0.cmp(&b.0))
     });
     let Some((phrase, occurrences)) = repeated.first() else {
@@ -1628,6 +1632,7 @@ mod tests {
             duration_minutes: Some(30),
             follow_up: None,
             included_in_report: true,
+            is_draft: false,
         }
     }
 

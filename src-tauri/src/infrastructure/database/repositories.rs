@@ -2468,6 +2468,7 @@ impl<'a> ActivityRepository<'a> {
                 LEFT JOIN workspaces ON workspaces.id = projects.workspace_id
                 WHERE manual_logs.date >= ?1
                   AND manual_logs.date <= ?2
+                  AND manual_logs.is_draft = 0
                   AND (
                     manual_logs.project_id IS NULL
                     OR projects.status = 'active'
@@ -2942,6 +2943,7 @@ impl<'a> ActivityRepository<'a> {
             LEFT JOIN projects ON projects.id = manual_logs.project_id
             WHERE manual_logs.date >= ?1
               AND manual_logs.date <= ?2
+              AND manual_logs.is_draft = 0
               AND (
                 manual_logs.project_id IS NULL
                 OR projects.status = 'active'
@@ -2980,6 +2982,7 @@ impl<'a> ActivityRepository<'a> {
                 LEFT JOIN projects ON projects.id = manual_logs.project_id
                 WHERE manual_logs.date >= ?1
                   AND manual_logs.date <= ?2
+                  AND manual_logs.is_draft = 0
                   AND manual_logs.activity_type NOT IN ('Meeting', 'Deployment', 'Testing')
                   AND (
                     manual_logs.project_id IS NULL
@@ -4222,15 +4225,16 @@ impl<'a> ManualLogRepository<'a> {
             duration_minutes: input.duration_minutes,
             follow_up: normalize_optional(input.follow_up),
             included_in_report: input.included_in_report.unwrap_or(true),
+            is_draft: input.is_draft.unwrap_or(false),
         };
 
         sqlx::query(
             r#"
             INSERT INTO manual_logs (
               id, project_id, date, activity_type, summary, outcome, duration_minutes,
-              follow_up, included_in_report, created_at, updated_at
+              follow_up, included_in_report, is_draft, created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             "#,
         )
         .bind(&log.id)
@@ -4242,6 +4246,7 @@ impl<'a> ManualLogRepository<'a> {
         .bind(log.duration_minutes)
         .bind(&log.follow_up)
         .bind(bool_to_i64(log.included_in_report))
+        .bind(bool_to_i64(log.is_draft))
         .bind(&now)
         .bind(&now)
         .execute(self.pool)
@@ -4283,6 +4288,9 @@ impl<'a> ManualLogRepository<'a> {
         if let Some(included) = input.included_in_report {
             log.included_in_report = included;
         }
+        if let Some(is_draft) = input.is_draft {
+            log.is_draft = is_draft;
+        }
 
         let now = current_timestamp();
         sqlx::query(
@@ -4296,7 +4304,8 @@ impl<'a> ManualLogRepository<'a> {
                 duration_minutes = ?7,
                 follow_up = ?8,
                 included_in_report = ?9,
-                updated_at = ?10
+                is_draft = ?10,
+                updated_at = ?11
             WHERE id = ?1
             "#,
         )
@@ -4309,6 +4318,7 @@ impl<'a> ManualLogRepository<'a> {
         .bind(log.duration_minutes)
         .bind(&log.follow_up)
         .bind(bool_to_i64(log.included_in_report))
+        .bind(bool_to_i64(log.is_draft))
         .bind(&now)
         .execute(self.pool)
         .await?;
@@ -4340,7 +4350,8 @@ impl<'a> ManualLogRepository<'a> {
                    manual_logs.outcome,
                    manual_logs.duration_minutes,
                    manual_logs.follow_up,
-                   manual_logs.included_in_report
+                   manual_logs.included_in_report,
+                   manual_logs.is_draft
             FROM manual_logs
             LEFT JOIN projects ON projects.id = manual_logs.project_id
             WHERE manual_logs.date >= ?1
@@ -4364,7 +4375,7 @@ impl<'a> ManualLogRepository<'a> {
         let row = sqlx::query(
             r#"
             SELECT id, project_id, date, activity_type, summary, outcome, duration_minutes,
-                   follow_up, included_in_report
+                   follow_up, included_in_report, is_draft
             FROM manual_logs
             WHERE id = ?1
             "#,
@@ -8400,6 +8411,7 @@ fn manual_log_from_row(row: sqlx::sqlite::SqliteRow) -> ManualLog {
         duration_minutes: row.get("duration_minutes"),
         follow_up: row.get("follow_up"),
         included_in_report: i64_to_bool(row.get("included_in_report")),
+        is_draft: i64_to_bool(row.get("is_draft")),
     }
 }
 
@@ -9492,6 +9504,7 @@ async fn manual_meeting_minutes_by_date(
         WHERE date >= ?1
           AND date <= ?2
           AND activity_type = 'Meeting'
+          AND is_draft = 0
           AND (manual_logs.project_id IS NULL OR projects.status = 'active')
         GROUP BY date
         "#,
@@ -9534,6 +9547,7 @@ async fn actual_work_minutes(pool: &SqlitePool, from: &str, to: &str) -> Result<
         WHERE manual_logs.date >= ?1
           AND manual_logs.date <= ?2
           AND manual_logs.activity_type != 'Meeting'
+          AND manual_logs.is_draft = 0
           AND focus_sessions.id IS NULL
           AND (manual_logs.project_id IS NULL OR projects.status = 'active')
         "#,
@@ -11156,6 +11170,7 @@ mod tests {
                 duration_minutes: Some(30),
                 follow_up: None,
                 included_in_report: Some(true),
+                is_draft: Some(false),
             })
             .await
             .expect("create manual log");
@@ -11434,6 +11449,7 @@ mod tests {
                 duration_minutes: Some(15),
                 follow_up: None,
                 included_in_report: Some(true),
+                is_draft: Some(false),
             })
             .await
             .expect("create archived project manual log");
@@ -11448,6 +11464,7 @@ mod tests {
                 duration_minutes: Some(30),
                 follow_up: None,
                 included_in_report: Some(true),
+                is_draft: Some(false),
             })
             .await
             .expect("create general manual log");
@@ -11617,6 +11634,7 @@ mod tests {
                 duration_minutes: Some(60),
                 follow_up: None,
                 included_in_report: Some(true),
+                is_draft: Some(false),
             })
             .await
             .expect("create manual log");
@@ -11633,6 +11651,7 @@ mod tests {
                     duration_minutes: Some(90),
                     follow_up: None,
                     included_in_report: Some(false),
+                    is_draft: Some(false),
                 },
             )
             .await
@@ -11668,6 +11687,7 @@ mod tests {
                 duration_minutes: Some(45),
                 follow_up: None,
                 included_in_report: Some(true),
+                is_draft: Some(false),
             })
             .await
             .expect("create manual log");

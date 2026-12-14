@@ -31,6 +31,7 @@ pub struct ManualLog {
     pub duration_minutes: Option<i64>,
     pub follow_up: Option<String>,
     pub included_in_report: bool,
+    pub is_draft: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -52,6 +53,7 @@ pub struct CreateManualLogInput {
     pub duration_minutes: Option<i64>,
     pub follow_up: Option<String>,
     pub included_in_report: Option<bool>,
+    pub is_draft: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -75,6 +77,7 @@ pub struct UpdateManualLogInput {
     pub duration_minutes: Option<i64>,
     pub follow_up: Option<String>,
     pub included_in_report: Option<bool>,
+    pub is_draft: Option<bool>,
 }
 
 impl ActivityType {
