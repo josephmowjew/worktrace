@@ -151,6 +151,20 @@ impl ManualLogAttachmentService {
         Ok(deleted)
     }
 
+    /// Removes the stored files for a manual log. Call this only after the log
+    /// row has been deleted, so a failed delete never loses attachment files.
+    pub fn delete_files_for_manual_log(
+        app: &AppHandle,
+        manual_log_id: &str,
+    ) -> Result<(), ManualLogAttachmentServiceError> {
+        validate_id(manual_log_id, "Manual log id")?;
+        let directory = attachment_root(app)?.join("manual-logs").join(manual_log_id);
+        if directory.exists() {
+            fs::remove_dir_all(directory).map_err(ManualLogAttachmentServiceError::Io)?;
+        }
+        Ok(())
+    }
+
     pub async fn open(
         app: &AppHandle,
         repository: &ManualLogAttachmentRepository<'_>,

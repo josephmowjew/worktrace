@@ -25,6 +25,10 @@ export function archiveWorkspace(id: string) {
   return callCommand<Workspace>("archive_workspace", { id });
 }
 
+export function restoreWorkspace(id: string) {
+  return callCommand<Workspace>("update_workspace", { id, input: { status: "active" } });
+}
+
 export function scanWorkspace(id: string) {
   return callCommand<WorkspaceRepoDiscovery[]>("scan_workspace", { id });
 }

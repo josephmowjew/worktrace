@@ -10,6 +10,7 @@ export type ManualLog = {
   durationMinutes?: number | null;
   followUp?: string | null;
   includedInReport: boolean;
+  isDraft: boolean;
 };
 
 export type ListManualLogsInput = {
@@ -27,6 +28,7 @@ export type CreateManualLogInput = {
   durationMinutes?: number | null;
   followUp?: string | null;
   includedInReport?: boolean | null;
+  isDraft?: boolean | null;
 };
 
 export type QuickCaptureLogInput = {

@@ -25,7 +25,6 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ActionMenu } from "../components/ui/ActionMenu";
 import { Disclosure } from "../components/ui/Disclosure";
@@ -58,7 +57,6 @@ import { dismissNudge, listNudgeDismissals } from "../lib/api/nudges";
 import {
   dismissPriorityReminder,
   listPriorityReminders,
-  runPriorityReminderCheck,
   snoozePriorityReminder,
 } from "../lib/api/priorityReminders";
 import { listProjects } from "../lib/api/projects";
@@ -278,20 +276,6 @@ export function TodayPage() {
     setPriorityDraft(next);
   }, [commandCenterQuery.data?.topPriorities]);
 
-  useEffect(() => {
-    if (!settingsQuery.data?.priorityRemindersEnabled) return;
-    if (!commandCenterQuery.data?.topPriorities.length) return;
-    runReminderMutation.mutate();
-    const timer = window.setInterval(() => {
-      runReminderMutation.mutate();
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, [
-    settingsQuery.data?.priorityRemindersEnabled,
-    commandCenterQuery.data?.topPriorities.length,
-    today.date,
-  ]);
-
   async function invalidateDailyViews() {
     await invalidateWorkEvidence(queryClient, {
       extraQueryKeys: [
@@ -472,23 +456,6 @@ export function TodayPage() {
     },
     onError: (error) => {
       toast.error("Nudge dismiss failed", error instanceof Error ? error.message : "The nudge could not be dismissed.");
-    },
-  });
-  const runReminderMutation = useMutation({
-    mutationFn: () => runPriorityReminderCheck({ date: today.date }),
-    onSuccess: async (reminders) => {
-      if (reminders.length > 0) {
-        await queryClient.invalidateQueries({ queryKey: ["priorityReminders", today.date] });
-        const message =
-          reminders.length === 1
-            ? reminders[0].title
-            : `${reminders.length} top priorities still need attention.`;
-        toast.info("Today focus reminder", message);
-        speech.announce(`Today focus reminder. ${message}`, { category: "nudge" });
-        if (settingsQuery.data?.priorityReminderDesktopEnabled) {
-          sendPriorityNotification(reminders).catch(() => null);
-        }
-      }
     },
   });
   const snoozeReminderMutation = useMutation({
@@ -979,7 +946,7 @@ export function TodayPage() {
             startupEnabled={Boolean(settingsQuery.data?.startupEnabled)}
             onOpenBackgroundSettings={() => navigate("/settings")}
           /></Disclosure>
-        {previousOpenTasks.length ? <Disclosure title="Earlier unfinished work" summary={String(previousOpenTasks.length)}>              <CompactCarryoverAssistant
+        {previousOpenTasks.length ? <Disclosure title="Earlier unfinished work" summary={String(previousOpenTasks.length)} defaultOpen={inProgress.length === 0}>              <CompactCarryoverAssistant
                 tasks={previousOpenTasks}
                 isUpdating={updateTaskMutation.isPending}
                 onCarry={(task) =>
@@ -2078,22 +2045,6 @@ function parseLogCommand(value: string) {
   return { summary, durationMinutes };
 }
 
-async function sendPriorityNotification(reminders: PriorityReminder[]) {
-  let granted = await isPermissionGranted();
-  if (!granted) {
-    const permission = await requestPermission();
-    granted = permission === "granted";
-  }
-  if (!granted) return;
-  sendNotification({
-    title: "Today focus reminder",
-    body:
-      reminders.length === 1
-        ? reminders[0].title
-        : `${reminders.length} top priorities still need attention.`,
-    autoCancel: true,
-  });
-}
 
 function buildTodayNudges(input: {
   activityCount: number;

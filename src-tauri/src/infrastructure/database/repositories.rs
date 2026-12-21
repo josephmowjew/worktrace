@@ -2468,6 +2468,7 @@ impl<'a> ActivityRepository<'a> {
                 LEFT JOIN workspaces ON workspaces.id = projects.workspace_id
                 WHERE manual_logs.date >= ?1
                   AND manual_logs.date <= ?2
+                  AND manual_logs.is_draft = 0
                   AND (
                     manual_logs.project_id IS NULL
                     OR projects.status = 'active'
@@ -2942,6 +2943,7 @@ impl<'a> ActivityRepository<'a> {
             LEFT JOIN projects ON projects.id = manual_logs.project_id
             WHERE manual_logs.date >= ?1
               AND manual_logs.date <= ?2
+              AND manual_logs.is_draft = 0
               AND (
                 manual_logs.project_id IS NULL
                 OR projects.status = 'active'
@@ -2980,6 +2982,7 @@ impl<'a> ActivityRepository<'a> {
                 LEFT JOIN projects ON projects.id = manual_logs.project_id
                 WHERE manual_logs.date >= ?1
                   AND manual_logs.date <= ?2
+                  AND manual_logs.is_draft = 0
                   AND manual_logs.activity_type NOT IN ('Meeting', 'Deployment', 'Testing')
                   AND (
                     manual_logs.project_id IS NULL
@@ -4222,15 +4225,16 @@ impl<'a> ManualLogRepository<'a> {
             duration_minutes: input.duration_minutes,
             follow_up: normalize_optional(input.follow_up),
             included_in_report: input.included_in_report.unwrap_or(true),
+            is_draft: input.is_draft.unwrap_or(false),
         };
 
         sqlx::query(
             r#"
             INSERT INTO manual_logs (
               id, project_id, date, activity_type, summary, outcome, duration_minutes,
-              follow_up, included_in_report, created_at, updated_at
+              follow_up, included_in_report, is_draft, created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             "#,
         )
         .bind(&log.id)
@@ -4242,6 +4246,7 @@ impl<'a> ManualLogRepository<'a> {
         .bind(log.duration_minutes)
         .bind(&log.follow_up)
         .bind(bool_to_i64(log.included_in_report))
+        .bind(bool_to_i64(log.is_draft))
         .bind(&now)
         .bind(&now)
         .execute(self.pool)
@@ -4283,6 +4288,9 @@ impl<'a> ManualLogRepository<'a> {
         if let Some(included) = input.included_in_report {
             log.included_in_report = included;
         }
+        if let Some(is_draft) = input.is_draft {
+            log.is_draft = is_draft;
+        }
 
         let now = current_timestamp();
         sqlx::query(
@@ -4296,7 +4304,8 @@ impl<'a> ManualLogRepository<'a> {
                 duration_minutes = ?7,
                 follow_up = ?8,
                 included_in_report = ?9,
-                updated_at = ?10
+                is_draft = ?10,
+                updated_at = ?11
             WHERE id = ?1
             "#,
         )
@@ -4309,6 +4318,7 @@ impl<'a> ManualLogRepository<'a> {
         .bind(log.duration_minutes)
         .bind(&log.follow_up)
         .bind(bool_to_i64(log.included_in_report))
+        .bind(bool_to_i64(log.is_draft))
         .bind(&now)
         .execute(self.pool)
         .await?;
@@ -4317,10 +4327,21 @@ impl<'a> ManualLogRepository<'a> {
     }
 
     pub async fn delete(&self, id: &str) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        // Focus sessions keep an optional link to the journal note they created.
+        // Detach it so deleting the note cannot fail on the foreign key.
+        sqlx::query("UPDATE focus_sessions SET manual_log_id = NULL WHERE manual_log_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+
         let result = sqlx::query("DELETE FROM manual_logs WHERE id = ?1")
             .bind(id)
-            .execute(self.pool)
+            .execute(&mut *tx)
             .await?;
+
+        tx.commit().await?;
 
         Ok(result.rows_affected() > 0)
     }
@@ -4340,7 +4361,8 @@ impl<'a> ManualLogRepository<'a> {
                    manual_logs.outcome,
                    manual_logs.duration_minutes,
                    manual_logs.follow_up,
-                   manual_logs.included_in_report
+                   manual_logs.included_in_report,
+                   manual_logs.is_draft
             FROM manual_logs
             LEFT JOIN projects ON projects.id = manual_logs.project_id
             WHERE manual_logs.date >= ?1
@@ -4364,7 +4386,7 @@ impl<'a> ManualLogRepository<'a> {
         let row = sqlx::query(
             r#"
             SELECT id, project_id, date, activity_type, summary, outcome, duration_minutes,
-                   follow_up, included_in_report
+                   follow_up, included_in_report, is_draft
             FROM manual_logs
             WHERE id = ?1
             "#,
@@ -6139,10 +6161,37 @@ impl<'a> WeeklyTaskRepository<'a> {
     }
 
     pub async fn delete(&self, id: &str) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        // Plans and focus sessions reference tasks without a cascade. Detach
+        // those references first so deleting a task never fails on a foreign key.
+        sqlx::query("DELETE FROM daily_plan_items WHERE weekly_task_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE daily_plans SET current_task_id = NULL WHERE current_task_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE daily_plans SET suggested_task_id = NULL WHERE suggested_task_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE focus_sessions SET task_id = NULL WHERE task_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM weekly_task_source_links WHERE weekly_task_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+
         let result = sqlx::query("DELETE FROM weekly_tasks WHERE id = ?1")
             .bind(id)
-            .execute(self.pool)
+            .execute(&mut *tx)
             .await?;
+
+        tx.commit().await?;
 
         Ok(result.rows_affected() > 0)
     }
@@ -6210,6 +6259,15 @@ impl<'a> WeeklyTaskSourceLinkRepository<'a> {
         .await?;
 
         Ok(row.map(weekly_task_source_link_from_row))
+    }
+
+    pub async fn delete(&self, id: &str) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query("DELETE FROM weekly_task_source_links WHERE id = ?1")
+            .bind(id)
+            .execute(self.pool)
+            .await?;
+
+        Ok(result.rows_affected() > 0)
     }
 
     pub async fn create(
@@ -8400,6 +8458,7 @@ fn manual_log_from_row(row: sqlx::sqlite::SqliteRow) -> ManualLog {
         duration_minutes: row.get("duration_minutes"),
         follow_up: row.get("follow_up"),
         included_in_report: i64_to_bool(row.get("included_in_report")),
+        is_draft: i64_to_bool(row.get("is_draft")),
     }
 }
 
@@ -9492,6 +9551,7 @@ async fn manual_meeting_minutes_by_date(
         WHERE date >= ?1
           AND date <= ?2
           AND activity_type = 'Meeting'
+          AND is_draft = 0
           AND (manual_logs.project_id IS NULL OR projects.status = 'active')
         GROUP BY date
         "#,
@@ -9534,6 +9594,7 @@ async fn actual_work_minutes(pool: &SqlitePool, from: &str, to: &str) -> Result<
         WHERE manual_logs.date >= ?1
           AND manual_logs.date <= ?2
           AND manual_logs.activity_type != 'Meeting'
+          AND manual_logs.is_draft = 0
           AND focus_sessions.id IS NULL
           AND (manual_logs.project_id IS NULL OR projects.status = 'active')
         "#,
@@ -10604,6 +10665,28 @@ mod tests {
             .expect("project exists");
 
         assert_eq!(archived.status, "archived");
+
+        let restored = repository
+            .update(
+                &project.id,
+                UpdateProjectInput {
+                    name: None,
+                    description: None,
+                    repo_path: None,
+                    github_url: None,
+                    github_account_id: None,
+                    project_type: None,
+                    workspace_id: None,
+                    workspace_relative_path: None,
+                    classification: None,
+                    status: Some("active".to_string()),
+                },
+            )
+            .await
+            .expect("restore project")
+            .expect("project exists");
+
+        assert_eq!(restored.status, "active");
     }
 
     #[tokio::test]
@@ -11038,6 +11121,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn workspace_archive_can_be_undone_with_status_update() {
+        let pool = test_pool().await;
+        let repository = WorkspaceRepository::new(&pool);
+        let workspace = repository
+            .create(CreateWorkspaceInput {
+                name: "Archive Round Trip".to_string(),
+                root_path: "C:\\repo\\round-trip".to_string(),
+                classification: None,
+            })
+            .await
+            .expect("create workspace");
+
+        let archived = repository
+            .archive(&workspace.id)
+            .await
+            .expect("archive workspace")
+            .expect("workspace exists");
+        assert_eq!(archived.status, "archived");
+
+        let restored = repository
+            .update(
+                &workspace.id,
+                UpdateWorkspaceInput {
+                    name: None,
+                    root_path: None,
+                    classification: None,
+                    status: Some("active".to_string()),
+                },
+            )
+            .await
+            .expect("restore workspace")
+            .expect("workspace exists");
+        assert_eq!(restored.status, "active");
+    }
+
+    #[tokio::test]
     async fn workspace_import_attaches_existing_project_without_duplicate() {
         let pool = test_pool().await;
         let project_repository = ProjectRepository::new(&pool);
@@ -11156,6 +11275,7 @@ mod tests {
                 duration_minutes: Some(30),
                 follow_up: None,
                 included_in_report: Some(true),
+                is_draft: Some(false),
             })
             .await
             .expect("create manual log");
@@ -11398,6 +11518,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deleting_weekly_task_removes_commit_source_link() {
+        let pool = test_pool().await;
+        let project = create_project(&pool).await;
+        let weekly_tasks = WeeklyTaskRepository::new(&pool);
+        let links = WeeklyTaskSourceLinkRepository::new(&pool);
+        let task = weekly_tasks
+            .create(CreateWeeklyTaskInput {
+                project_id: Some(project.id.clone()),
+                task_type: WeeklyTaskType::CompletedChecklist,
+                status: Some(WeeklyTaskStatus::Completed),
+                title: "Complete commit task drafting".to_string(),
+                details: None,
+                week_start_date: "2026-06-08".to_string(),
+                target_date: None,
+                completed_at: Some("2026-06-10".to_string()),
+                priority: Some(WeeklyTaskPriority::Normal),
+                included_in_report: Some(true),
+                progress_percent: None,
+                estimated_minutes: None,
+            })
+            .await
+            .expect("create task");
+        let link = links
+            .create(&WeeklyTaskSourceLink {
+                id: String::new(),
+                weekly_task_id: task.id.clone(),
+                source_type: "commit".to_string(),
+                project_id: project.id.clone(),
+                commit_hash: "1234567890abcdef1234567890abcdef12345678".to_string(),
+                activity_id: "commit_activity_1".to_string(),
+                summary_snapshot: "feat: commit task drafting".to_string(),
+                confidence: Some(0.82),
+                confidence_label: Some("strong".to_string()),
+                rationale_json: Some(r#"["test"]"#.to_string()),
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .await
+            .expect("create source link");
+
+        assert!(weekly_tasks.delete(&task.id).await.expect("delete task"));
+
+        let existing = links
+            .find_by_commit(&project.id, &link.commit_hash)
+            .await
+            .expect("find source link");
+        assert!(existing.is_none());
+    }
+    #[tokio::test]
     async fn archived_project_activity_is_hidden_from_operational_lists() {
         let pool = test_pool().await;
         let project = create_project(&pool).await;
@@ -11434,6 +11603,7 @@ mod tests {
                 duration_minutes: Some(15),
                 follow_up: None,
                 included_in_report: Some(true),
+                is_draft: Some(false),
             })
             .await
             .expect("create archived project manual log");
@@ -11448,6 +11618,7 @@ mod tests {
                 duration_minutes: Some(30),
                 follow_up: None,
                 included_in_report: Some(true),
+                is_draft: Some(false),
             })
             .await
             .expect("create general manual log");
@@ -11617,6 +11788,7 @@ mod tests {
                 duration_minutes: Some(60),
                 follow_up: None,
                 included_in_report: Some(true),
+                is_draft: Some(false),
             })
             .await
             .expect("create manual log");
@@ -11633,6 +11805,7 @@ mod tests {
                     duration_minutes: Some(90),
                     follow_up: None,
                     included_in_report: Some(false),
+                    is_draft: Some(false),
                 },
             )
             .await
@@ -11668,6 +11841,7 @@ mod tests {
                 duration_minutes: Some(45),
                 follow_up: None,
                 included_in_report: Some(true),
+                is_draft: Some(false),
             })
             .await
             .expect("create manual log");

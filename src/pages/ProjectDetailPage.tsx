@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useParams, useNavigate } from "react-router-dom";
 import { useEffect, useState, useMemo, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, Edit3, GitCommit, GitCommitVertical, Sparkles } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, Edit3, GitCommit, GitCommitVertical, ListTodo, Sparkles } from "lucide-react";
 import { ProjectDetailHeader } from "../components/ui/ProjectDetailHeader";
 import { ProjectFormPanel } from "../components/ui/ProjectFormPanel";
 import { ProjectDetailTabs, type ProjectDetailTab } from "../components/ui/ProjectDetailTabs";
@@ -28,6 +28,7 @@ import {
   getProjectStats,
   getTopContributors,
   archiveProject,
+  restoreProject,
   listGitRefs,
   listGitWorktrees,
   getProjectGitFocus,
@@ -40,6 +41,7 @@ import { listActivityGroups, recordActivityGroupTitleFeedback, updateActivityGro
 import { createWeeklyTaskFromCommit, previewCommitTaskDraft } from "../lib/api/commitTasks";
 import { listWeeklyTasks } from "../lib/api/weeklyTasks";
 import { listManualLogs } from "../lib/api/manualLogs";
+import { invalidateWorkEvidence } from "../lib/api/queryKeys";
 import { syncAnnouncement, syncStartedAnnouncement } from "../lib/announcements";
 import { shiftWeek } from "../lib/dates";
 import { useWeekRange } from "../hooks/useWeekRange";
@@ -297,6 +299,15 @@ export function ProjectDetailPage() {
     },
   });
 
+  function previewTaskFromGroup(group: ActivityGroup) {
+    const representativeCommit = selectRepresentativeCommitForTask(group, projectId, commitsById);
+    if (!representativeCommit) {
+      toast.error("Task draft failed", "This work item has no available source commit to draft from.");
+      return;
+    }
+    previewCommitTaskMutation.mutate(representativeCommit);
+  }
+
   const createCommitTaskMutation = useMutation({
     mutationFn: ({ response, task }: { response: CommitTaskDraftResponse; task: Parameters<typeof createWeeklyTaskFromCommit>[0]["task"] }) =>
       createWeeklyTaskFromCommit({
@@ -329,6 +340,17 @@ export function ProjectDetailPage() {
     },
     onError: (error) => {
       toast.error("Archive failed", error instanceof Error ? error.message : "Could not archive project.");
+    },
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: () => restoreProject(projectId!),
+    onSuccess: async (restoredProject) => {
+      await invalidateProjectViews(queryClient, projectId);
+      toast.success("Project restored", `${restoredProject.name} is visible in active workflows again.`);
+    },
+    onError: (error) => {
+      toast.error("Restore failed", error instanceof Error ? error.message : "Could not restore project.");
     },
   });
 
@@ -516,6 +538,8 @@ export function ProjectDetailPage() {
           setIsEditFormOpen(true);
         }}
         onArchive={() => archiveMutation.mutate()}
+        onRestore={() => restoreMutation.mutate()}
+        isRestoring={restoreMutation.isPending}
       />
 
       <div
@@ -618,6 +642,7 @@ export function ProjectDetailPage() {
                 onEditGroup={setEditingGroup}
                 onBuildGroupPr={buildPrFromGroup}
                 onCreateTaskFromCommit={(item) => previewCommitTaskMutation.mutate(item)}
+                onCreateTaskFromGroup={previewTaskFromGroup}
               />
             </>
           )}
@@ -710,6 +735,7 @@ function ProjectWorkStream({
   onEditGroup,
   onBuildGroupPr,
   onCreateTaskFromCommit,
+  onCreateTaskFromGroup,
 }: {
   groups: ActivityGroup[];
   rawCommits: ActivityItem[];
@@ -723,6 +749,7 @@ function ProjectWorkStream({
   onEditGroup: (group: ActivityGroup) => void;
   onBuildGroupPr: (group: ActivityGroup) => void;
   onCreateTaskFromCommit: (commit: ActivityItem) => void;
+  onCreateTaskFromGroup: (group: ActivityGroup) => void;
 }) {
   if (isLoading) {
     return (
@@ -776,6 +803,8 @@ function ProjectWorkStream({
             onToggle={() => onToggleGroup(row.group.id)}
             onEdit={() => onEditGroup(row.group)}
             onBuildPr={() => onBuildGroupPr(row.group)}
+            onCreateTask={() => onCreateTaskFromGroup(row.group)}
+            onCreateTaskFromCommit={onCreateTaskFromCommit}
             commits={commitsForGroup(row.group, projectId, commitsById)}
             totalCommitCount={commitEvidenceCount(row.group)}
           />
@@ -802,6 +831,8 @@ function ProjectWorkItemRow({
   onToggle,
   onEdit,
   onBuildPr,
+  onCreateTask,
+  onCreateTaskFromCommit,
 }: {
   group: ActivityGroup;
   commits: ActivityItem[];
@@ -810,6 +841,8 @@ function ProjectWorkItemRow({
   onToggle: () => void;
   onEdit: () => void;
   onBuildPr: () => void;
+  onCreateTask: () => void;
+  onCreateTaskFromCommit: (commit: ActivityItem) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const summary = group.reportSummary || group.summary;
@@ -880,6 +913,14 @@ function ProjectWorkItemRow({
         <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
+            onClick={onCreateTask}
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-300/15 bg-cyan-500/10 text-cyan-100 transition-[background-color,color,transform] duration-150 hover:bg-cyan-500/15 hover:text-white active:scale-[0.96]"
+            aria-label="Create task from work item"
+          >
+            <ListTodo className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
             onClick={onBuildPr}
             className="hidden min-h-10 rounded-xl border border-blue-300/20 bg-blue-500/10 px-3 text-xs font-semibold text-blue-100 transition-[background-color,border-color,transform] duration-150 hover:border-blue-200/35 hover:bg-blue-500/15 active:scale-[0.96] sm:inline-flex sm:items-center"
           >
@@ -908,13 +949,25 @@ function ProjectWorkItemRow({
           {commits.length ? (
             commits.map((commit) => (
               <div key={commit.id} className="rounded-xl border border-white/8 bg-white/[0.025] p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone="slate">Commit</Badge>
-                  <span className="font-mono text-[10px] text-slate-500">
-                    {commit.commitHash?.slice(0, 8) ?? "no hash"}
-                  </span>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone="slate">Commit</Badge>
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {commit.commitHash?.slice(0, 8) ?? "no hash"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-sm font-medium text-slate-100">{commit.summary.split("\n")[0]}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onCreateTaskFromCommit(commit)}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-cyan-300/15 bg-cyan-500/10 text-cyan-100 transition-[background-color,color,transform] duration-150 hover:bg-cyan-500/15 hover:text-white active:scale-[0.96]"
+                    aria-label="Create task from commit"
+                  >
+                    <ListTodo className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-                <p className="mt-1 text-sm font-medium text-slate-100">{commit.summary.split("\n")[0]}</p>
               </div>
             ))
           ) : (
@@ -1210,6 +1263,49 @@ function commitsForGroup(group: ActivityGroup, projectId: string | undefined, co
     .filter((commit) => !projectId || commit.projectId === projectId);
 }
 
+function selectRepresentativeCommitForTask(
+  group: ActivityGroup,
+  projectId: string | undefined,
+  commitsById: Map<string, ActivityItem>,
+) {
+  const commits = commitsForGroup(group, projectId, commitsById);
+  if (!commits.length) return null;
+
+  const titleTerms = meaningfulTerms(`${group.title} ${group.summary ?? ""} ${group.reportSummary ?? ""}`);
+  return [...commits].sort((left, right) => {
+    const scoreDelta = representativeCommitScore(right, titleTerms) - representativeCommitScore(left, titleTerms);
+    if (scoreDelta !== 0) return scoreDelta;
+    return right.occurredAt.localeCompare(left.occurredAt);
+  })[0] ?? null;
+}
+
+function representativeCommitScore(commit: ActivityItem, titleTerms: Set<string>) {
+  const subject = commit.summary.split("\n")[0] ?? "";
+  const subjectTerms = meaningfulTerms(subject);
+  let score = 0;
+  for (const term of subjectTerms) {
+    if (titleTerms.has(term)) score += 2;
+  }
+  if (commit.commitHash) score += 1;
+  if (commit.branch && !isDefaultRef(commit.branch)) score += 1;
+  if ((commit.filesChanged ?? 0) > 0) score += Math.min(commit.filesChanged ?? 0, 6) / 6;
+  if (/^(feat|fix|perf|refactor|test|docs|chore)(\(.+\))?:/i.test(subject)) score += 0.5;
+  return score;
+}
+
+function meaningfulTerms(value: string) {
+  return new Set(
+    value
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((term) => term.length >= 3 && !["the", "and", "for", "with", "from", "this", "that"].includes(term)),
+  );
+}
+
+function isDefaultRef(value: string) {
+  return /^(head|main|master|origin\/main|origin\/master)$/i.test(value.trim());
+}
+
 function commitEvidenceCount(group: ActivityGroup) {
   return group.items.filter((item) => item.sourceType === "commit").length;
 }
@@ -1303,15 +1399,12 @@ function titleQualityLabel(label: string) {
 }
 
 async function invalidateProjectViews(queryClient: QueryClient, projectId?: string) {
-  await queryClient.invalidateQueries({ queryKey: ["projects"] });
-  await queryClient.invalidateQueries({ queryKey: ["project", projectId] });
-  await queryClient.invalidateQueries({ queryKey: ["projectStats"] });
-  await queryClient.invalidateQueries({ queryKey: ["categoryDistribution"] });
-  await queryClient.invalidateQueries({ queryKey: ["recentCommits"] });
-  await queryClient.invalidateQueries({ queryKey: ["topContributors"] });
-  await queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
-  await queryClient.invalidateQueries({ queryKey: ["dashboard-activity-hours"] });
-  await queryClient.invalidateQueries({ queryKey: ["dashboard-breakdown"] });
-  await queryClient.invalidateQueries({ queryKey: ["activity"] });
-  await queryClient.invalidateQueries({ queryKey: ["reports"] });
+  await Promise.all([
+    invalidateWorkEvidence(queryClient),
+    queryClient.invalidateQueries({ queryKey: ["projects"] }),
+    queryClient.invalidateQueries({ queryKey: ["project", projectId] }),
+    queryClient.invalidateQueries({ queryKey: ["categoryDistribution"] }),
+    queryClient.invalidateQueries({ queryKey: ["recentCommits"] }),
+    queryClient.invalidateQueries({ queryKey: ["topContributors"] }),
+  ]);
 }

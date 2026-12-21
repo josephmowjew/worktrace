@@ -1,5 +1,5 @@
 import { callCommand } from "./client";
-import type { TaskAttachment, TaskAttachmentPreview } from "../../types/taskAttachment";
+import type { TaskAttachment, TaskAttachmentPreview, TaskAttachmentTextPreview } from "../../types/taskAttachment";
 
 export function listTaskAttachments(taskId: string) {
   return callCommand<TaskAttachment[]>("list_task_attachments", { taskId });
@@ -19,4 +19,8 @@ export function openTaskAttachment(id: string) {
 
 export function getTaskAttachmentPreview(id: string) {
   return callCommand<TaskAttachmentPreview | null>("get_task_attachment_preview", { id });
+}
+
+export function getTaskAttachmentTextPreview(id: string) {
+  return callCommand<TaskAttachmentTextPreview | null>("get_task_attachment_text_preview", { id });
 }

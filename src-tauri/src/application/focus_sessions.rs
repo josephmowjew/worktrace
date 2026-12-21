@@ -120,6 +120,7 @@ impl FocusSessionService {
                     duration_minutes: current.duration_minutes,
                     follow_up: None,
                     included_in_report: Some(true),
+                    is_draft: Some(false),
                 })
                 .await
                 .map_err(FocusSessionServiceError::Database)?;

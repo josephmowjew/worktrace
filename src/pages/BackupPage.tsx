@@ -14,7 +14,7 @@ import {
   ShieldCheck,
   Upload,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -30,7 +30,8 @@ import {
   updateSettings,
   validateBackupLocation,
 } from "../lib/api/settings";
-import type { BackupLocationValidation, Settings } from "../types/settings";
+import { createBackup } from "../lib/api/backup";
+import type { BackupLocationValidation, BackupResult, Settings } from "../types/settings";
 
 const days = [
   { label: "Monday", value: "monday" },
@@ -97,6 +98,7 @@ export function BackupPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const importInputRef = useRef<HTMLInputElement>(null);
+  const [lastBackup, setLastBackup] = useState<BackupResult | null>(null);
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: getSettings,
@@ -181,6 +183,23 @@ export function BackupPage() {
     },
   });
 
+  const backupNowMutation = useMutation({
+    mutationFn: createBackup,
+    onSuccess: (result) => {
+      setLastBackup(result);
+      toast.success(
+        "Backup created",
+        `Database and ${result.attachmentFiles} attachment file(s) saved to ${result.path}`,
+      );
+    },
+    onError: (error) => {
+      toast.error(
+        "Backup failed",
+        error instanceof Error ? error.message : "The backup could not be created.",
+      );
+    },
+  });
+
   const selectedMode = form.watch("backupStorageMode");
   const selectedSchedule = form.watch("backupSchedule");
   const location = form.watch("backupStorageLocation").trim();
@@ -249,7 +268,7 @@ export function BackupPage() {
             </div>
             <h1 className="text-xl font-semibold tracking-tight text-white">Backup Plan</h1>
             <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-400">
-              Configure when backups should happen, where backups are stored, and how the online backup option is being evaluated.
+              Configure where backups are stored and create a snapshot when you need one.
             </p>
           </div>
           <Badge tone={status.tone}>
@@ -344,7 +363,7 @@ export function BackupPage() {
                   <input
                     className={inputClass}
                     disabled={settingsQuery.isLoading}
-                    placeholder={selectedMode === "online" ? "[FILL: online storage model]" : "Choose a folder"}
+                    placeholder={selectedMode === "online" ? "Online backup is not available yet" : "Choose a folder"}
                     {...form.register("backupStorageLocation")}
                   />
                   <Button
@@ -388,7 +407,7 @@ export function BackupPage() {
                 <input
                   className={inputClass}
                   disabled={settingsQuery.isLoading}
-                  placeholder="[FILL: online storage model]"
+                  placeholder="Provider or model (planned)"
                   {...form.register("onlineBackupProvider")}
                 />
               </Field>
@@ -407,6 +426,45 @@ export function BackupPage() {
         </div>
 
         <div className="space-y-4">
+          <Panel className="space-y-3">
+            <div className="flex items-center gap-2 text-base font-semibold text-white">
+              <DatabaseBackup className="h-4 w-4 text-cyan-300" />
+              Create A Backup
+            </div>
+            <p className="text-xs leading-5 text-slate-400">
+              Copy the database and stored attachments into the configured folder. Run this before reinstalling, moving machines, or making large changes.
+            </p>
+            <Button
+              type="button"
+              variant="primary"
+              className="w-full justify-start"
+              onClick={() => backupNowMutation.mutate()}
+              disabled={
+                backupNowMutation.isPending ||
+                !isDesktopRuntime() ||
+                selectedMode === "online" ||
+                location.length === 0
+              }
+            >
+              <DatabaseBackup className="h-4 w-4" />
+              {backupNowMutation.isPending ? "Creating backup..." : "Back up now"}
+            </Button>
+            {lastBackup ? (
+              <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 p-3 text-xs leading-5 text-emerald-100">
+                <p className="font-semibold">Backup created</p>
+                <p className="mt-1 break-all text-emerald-200/80">{lastBackup.path}</p>
+                <p className="mt-1 text-emerald-200/80">
+                  {formatBytes(lastBackup.databaseBytes)} database, {" "}
+                  {lastBackup.attachmentFiles} attachment file(s), {" "}
+                  {formatBytes(lastBackup.attachmentBytes)}
+                </p>
+              </div>
+            ) : null}
+            <p className="text-[11px] leading-5 text-slate-500">
+              Scheduled automatic backups are not enabled yet. The schedule above is saved for when they are.
+            </p>
+          </Panel>
+
           <Panel className="space-y-3">
             <div className="flex items-center gap-2 text-base font-semibold text-white">
               <RotateCcw className="h-4 w-4 text-cyan-300" />
@@ -448,7 +506,7 @@ export function BackupPage() {
               <Badge tone={status.tone}>{status.label}</Badge>
             </div>
             <p className="text-xs leading-5 text-slate-400">
-              MVP scope covers backup scheduling configuration, storage location selection, basic validation, and visible status. Online backup remains tied to research status.
+              MVP scope covers manual backups, storage location selection, basic validation, and visible status. Online backup remains tied to research status.
             </p>
             <div className="grid gap-2 rounded-lg border border-white/8 bg-white/[0.03] p-3 text-xs text-slate-400">
               <div className="flex items-center justify-between gap-3">
@@ -700,6 +758,18 @@ function getStorageStatus({
     message: "This folder will be validated in the desktop app before backups are enabled.",
     tone: "slate",
   };
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = units[0];
+  for (let index = 1; index < units.length && value >= 1024; index += 1) {
+    value /= 1024;
+    unit = units[index];
+  }
+  return `${value.toFixed(value >= 10 ? 0 : 1)} ${unit}`;
 }
 
 function isDesktopRuntime() {

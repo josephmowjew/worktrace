@@ -21,6 +21,7 @@ import {
   NotebookText,
   Plus,
   RefreshCw,
+  Search,
   Rocket,
   Save,
   Trash2,
@@ -54,6 +55,7 @@ import { listProjects } from "../lib/api/projects";
 import { invalidateWorkEvidence } from "../lib/api/queryKeys";
 import { manualLogAnnouncement } from "../lib/announcements";
 import { useWeekRange } from "../hooks/useWeekRange";
+import { useEscapeKey } from "../hooks/useEscapeKey";
 import { manualLogToneByType, toneBadgeClass } from "../lib/workItemStyles";
 import type { ActivityType, ManualLog } from "../types/manualLog";
 
@@ -113,6 +115,7 @@ const manualLogSchema = z.object({
 type ManualLogFormValues = z.infer<typeof manualLogSchema>;
 type ManualLogSubmitValues = ManualLogFormValues & {
   attachmentPaths?: string[];
+  isDraft?: boolean;
 };
 type IconTone = "blue" | "cyan" | "green" | "purple" | "orange" | "amber" | "rose" | "slate";
 
@@ -123,8 +126,14 @@ export function ManualLogPage() {
   const weekRange = useWeekRange();
   const [editingLog, setEditingLog] = useState<ManualLog | null>(null);
   const [viewingLog, setViewingLog] = useState<ManualLog | null>(null);
+  const [deleteCandidate, setDeleteCandidate] = useState<ManualLog | null>(null);
   const [sortDirection, setSortDirection] = useState<"desc" | "asc">("desc");
   const [pendingAttachmentPaths, setPendingAttachmentPaths] = useState<string[]>([]);
+  const [isCreating, setIsCreating] = useState(false);
+  const [search, setSearch] = useState("");
+  const [activityFilter, setActivityFilter] = useState("all");
+  const [projectFilter, setProjectFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "included" | "excluded" | "draft">("all");
 
   const projectsQuery = useQuery({
     queryKey: ["projects"],
@@ -161,6 +170,21 @@ export function ManualLogPage() {
     );
     return sorted;
   }, [logsQuery.data, sortDirection]);
+  const filteredLogs = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return logs.filter((log) => {
+      const projectName = log.projectId ? projectNameById.get(log.projectId) ?? "" : "";
+      const searchable = `${log.summary} ${log.activityType} ${projectName}`.toLowerCase();
+      const statusMatches = statusFilter === "all"
+        || (statusFilter === "draft" && log.isDraft)
+        || (statusFilter === "included" && !log.isDraft && log.includedInReport)
+        || (statusFilter === "excluded" && !log.isDraft && !log.includedInReport);
+      return (!query || searchable.includes(query))
+        && (activityFilter === "all" || log.activityType === activityFilter)
+        && (projectFilter === "all" || log.projectId === projectFilter)
+        && statusMatches;
+    });
+  }, [activityFilter, logs, projectFilter, projectNameById, search, statusFilter]);
   const includedCount = logs.filter((log) => log.includedInReport).length;
   const totalMinutes = logs.reduce(
     (total, log) => total + (log.durationMinutes ?? 0),
@@ -170,7 +194,7 @@ export function ManualLogPage() {
 
   const saveMutation = useMutation({
     mutationFn: async (values: ManualLogSubmitValues) => {
-      const input = toManualLogInput(values);
+      const input = { ...toManualLogInput(values), isDraft: values.isDraft ?? false, includedInReport: values.isDraft ? false : values.includedInReport };
       let log: ManualLog;
 
       if (editingLog) {
@@ -189,7 +213,7 @@ export function ManualLogPage() {
       await invalidateWorkEvidence(queryClient, {
         extraQueryKeys: [["manualLogAttachments", log.id]],
       });
-      toast.success(editingLog ? "Manual log updated" : "Manual log saved");
+      toast.success(values.isDraft ? "Draft saved" : editingLog ? "Manual log updated" : "Manual log saved");
       speech.announce(
         manualLogAnnouncement(
           editingLog ? "Manual log updated" : "Manual log saved",
@@ -221,6 +245,8 @@ export function ManualLogPage() {
           { category: "general" },
         );
       }
+      if (editingLog?.id === logId) clearForm();
+      setDeleteCandidate(null);
     },
     onError: (error) => {
       toast.error("Delete failed", error instanceof Error ? error.message : "The log could not be deleted.");
@@ -229,6 +255,7 @@ export function ManualLogPage() {
 
   function editLog(log: ManualLog) {
     setEditingLog(log);
+    setIsCreating(false);
     setPendingAttachmentPaths([]);
     form.reset({
       projectId: log.projectId ?? "",
@@ -244,6 +271,7 @@ export function ManualLogPage() {
 
   function duplicateLog(log: ManualLog) {
     setEditingLog(null);
+    setIsCreating(true);
     setPendingAttachmentPaths([]);
     form.reset({
       projectId: log.projectId ?? "",
@@ -259,13 +287,25 @@ export function ManualLogPage() {
 
   function clearForm() {
     setEditingLog(null);
+    setIsCreating(false);
     setPendingAttachmentPaths([]);
     saveMutation.reset();
     form.reset(defaultValues(weekRange.from));
   }
 
+  function startNewEntry() {
+    setEditingLog(null);
+    setIsCreating(true);
+    setPendingAttachmentPaths([]);
+    form.reset(defaultValues(weekRange.from));
+  }
+
+  useEscapeKey(() => {
+    if (isCreating || editingLog) clearForm();
+  }, isCreating || Boolean(editingLog));
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <ManualLogHero
         weekLabel={weekRange.label}
         totalLogs={logs.length}
@@ -273,11 +313,12 @@ export function ManualLogPage() {
         totalMinutes={totalMinutes}
       />
 
-      <div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(380px,0.9fr)_minmax(600px,1.45fr)]">
-        <Panel className="relative overflow-hidden p-0 shadow-[0_18px_60px_rgb(2_8_23/0.20)]">
-          <div className="flex items-center justify-between gap-3 border-b border-[var(--wt-border)] px-5 py-5">
+      <div className="grid min-h-0 gap-5 xl:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.55fr)]">
+        <Panel className="relative overflow-hidden p-0 shadow-none">
+          <div className="space-y-3 border-b border-[var(--wt-border)] bg-[var(--wt-surface-muted)]/40 px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <NotebookText className="h-4 w-4 text-violet-600 dark:text-purple-300" />
+              <NotebookText className="h-4 w-4 text-blue-400" />
               <h2 className="text-base font-semibold text-[var(--wt-text-strong)]">Recent Manual Logs</h2>
             </div>
             <button
@@ -285,35 +326,52 @@ export function ManualLogPage() {
               onClick={() =>
                 setSortDirection((current) => (current === "desc" ? "asc" : "desc"))
               }
-              className="inline-flex h-10 min-w-[136px] items-center justify-center gap-2 rounded-lg border border-[var(--wt-border)] bg-[var(--wt-input)] px-3 text-sm font-semibold text-[var(--wt-text-strong)] shadow-[var(--wt-control-shadow)] transition-[background-color,border-color,color,transform] duration-150 hover:border-blue-500/25 hover:bg-[var(--wt-surface-hover)] hover:text-[var(--wt-accent-text)] active:scale-[0.96]"
+              className="inline-flex h-10 min-w-[136px] items-center justify-center gap-2 rounded-lg border border-[var(--wt-border)] bg-[var(--wt-input)] px-3 text-sm font-semibold text-[var(--wt-text-strong)] shadow-none transition-[background-color,border-color,color,transform] duration-150 hover:border-blue-500/25 hover:bg-[var(--wt-surface-hover)] hover:text-[var(--wt-accent-text)] active:scale-[0.96]"
             >
               {sortDirection === "desc" ? "Most recent" : "Oldest first"}
               <ChevronRight className="h-4 w-4" />
             </button>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="relative block sm:col-span-2">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--wt-text-muted)]" />
+                <input value={search} onChange={(event) => setSearch(event.target.value)} className={`${inputClass} pl-10`} placeholder="Search logs, projects, or activity types" />
+              </label>
+              <select value={activityFilter} onChange={(event) => setActivityFilter(event.target.value)} className={inputClass} aria-label="Filter by activity type">
+                <option value="all">All activity types</option>
+                {activityTypes.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
+              </select>
+              <select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)} className={inputClass} aria-label="Filter by project">
+                <option value="all">All projects</option>
+                {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+              </select>
+              <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)} className={inputClass} aria-label="Filter by status">
+                <option value="all">All statuses</option><option value="included">Included</option><option value="excluded">Not included</option><option value="draft">Draft</option>
+              </select>
+              <Button type="button" variant="ghost" onClick={() => { setSearch(""); setActivityFilter("all"); setProjectFilter("all"); setStatusFilter("all"); }}>
+                Clear filters
+              </Button>
+            </div>
           </div>
 
-          <div className="max-h-[calc(100vh-280px)] min-h-[520px] space-y-4 overflow-y-auto p-5 pr-4">
+          <div className="max-h-[calc(100vh-248px)] min-h-[560px] space-y-3 overflow-y-auto p-4 pr-3">
             <button
               type="button"
-              onClick={clearForm}
-              className={`group flex w-full items-center justify-between rounded-xl border px-4 py-4 text-left transition-[background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.99] ${
-                editingLog
-                  ? "border-[var(--wt-border)] bg-[var(--wt-surface)] hover:border-violet-500/25"
-                  : "border-violet-500/30 bg-violet-500/10 shadow-[0_10px_24px_rgb(124_58_237/0.10)]"
-              }`}
+              onClick={startNewEntry}
+              className="group flex w-full items-center justify-between rounded-xl border border-blue-500/30 bg-blue-600 px-4 py-3.5 text-left text-white shadow-none transition-[background-color,border-color,box-shadow,transform] duration-150 hover:border-blue-400/55 hover:bg-blue-500 hover:shadow-none active:scale-[0.99]"
             >
               <span className="flex items-center gap-4">
-                <span className="grid h-12 w-12 place-items-center rounded-lg border border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-100">
+                <span className="grid h-10 w-10 place-items-center rounded-lg border border-white/20 bg-white/10 text-white">
                   <Plus className="h-5 w-5" />
                 </span>
                 <span>
-                  <span className="block text-sm font-semibold text-[var(--wt-text-strong)]">New Entry</span>
-                  <span className="mt-1 block text-xs text-[var(--wt-text-muted)]">
+                  <span className="block text-sm font-semibold">New entry</span>
+                  <span className="mt-0.5 block text-xs text-blue-100/80">
                     Create a new manual log
                   </span>
                 </span>
               </span>
-              <ChevronRight className="h-4 w-4 text-[var(--wt-text-muted)] transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-violet-600" />
+              <ChevronRight className="h-4 w-4 text-blue-100 transition-transform duration-150 group-hover:translate-x-0.5" />
             </button>
 
             {logsQuery.isLoading ? (
@@ -335,7 +393,9 @@ export function ManualLogPage() {
               <EmptyLogs />
             ) : (
               <div className="grid gap-3">
-                {logs.map((log) => (
+                {filteredLogs.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[var(--wt-border)] p-6 text-center text-sm text-[var(--wt-text-muted)]">No logs match these filters.</div>
+                ) : filteredLogs.map((log) => (
                   <ManualLogRow
                     key={log.id}
                     log={log}
@@ -345,9 +405,10 @@ export function ManualLogPage() {
                     onView={() => setViewingLog(log)}
                     onEdit={() => editLog(log)}
                     onDuplicate={() => duplicateLog(log)}
-                    onDelete={() => deleteMutation.mutate(log.id)}
+                    onDelete={() => setDeleteCandidate(log)}
                     isDeleting={deleteMutation.isPending}
                     isNewest={log.id === newestLogId}
+                    isSelected={editingLog?.id === log.id}
                   />
                 ))}
               </div>
@@ -355,17 +416,17 @@ export function ManualLogPage() {
           </div>
         </Panel>
 
-        <Panel className="relative overflow-hidden p-0 shadow-[0_18px_60px_rgb(2_8_23/0.20)]">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--wt-border)] px-6 py-6">
+        <Panel className="relative overflow-hidden p-0 shadow-none">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--wt-border)] bg-[var(--wt-surface-muted)]/40 px-6 py-5">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl font-semibold tracking-tight text-[var(--wt-text-strong)]">
-                  {editingLog ? "Edit Non-Code Work" : "Log Non-Code Work"}
+                <h2 className="text-lg font-semibold tracking-tight text-[var(--wt-text-strong)]">
+                  {editingLog ? "Edit manual log" : isCreating ? "New manual log" : "Manual log editor"}
                 </h2>
-                <Badge tone="blue">{editingLog ? "Editing" : "New Entry"}</Badge>
+                {editingLog?.isDraft ? <Badge tone="orange">Draft</Badge> : editingLog ? <Badge tone="blue">Editing</Badge> : isCreating ? <Badge tone="blue">New entry</Badge> : null}
               </div>
               <p className="mt-1 text-sm text-[var(--wt-text-muted)]">
-                Add the details of the work you performed.
+                Capture the details that make your weekly report accurate.
               </p>
             </div>
             <Button variant="ghost" onClick={clearForm}>
@@ -374,15 +435,20 @@ export function ManualLogPage() {
             </Button>
           </div>
 
+          {!editingLog && !isCreating ? (
+            <EmptySelection onCreate={startNewEntry} />
+          ) : (
           <form
-            className="grid gap-x-5 gap-y-4 p-6 lg:grid-cols-2"
+            className="grid gap-x-5 gap-y-5 p-6 lg:grid-cols-2"
             onSubmit={form.handleSubmit((values) =>
               saveMutation.mutate({
                 ...values,
                 attachmentPaths: editingLog ? [] : pendingAttachmentPaths,
+                isDraft: false,
               }),
             )}
           >
+            <EditorSection title="Work details" description="When and where the work happened." />
             <Field
               label="Date"
               help="The date when the work was performed."
@@ -466,6 +532,7 @@ export function ManualLogPage() {
               </div>
             </Field>
 
+            <EditorSection title="Work summary" description="Capture useful context for your future report." />
             <Field
               label="Summary"
               help="Provide a clear, concise summary of the work."
@@ -503,6 +570,7 @@ export function ManualLogPage() {
               />
             </Field>
 
+            <EditorSection title="Weekly reporting" description="Choose whether this finalized log contributes to your weekly report." />
             <div className="rounded-xl border border-[var(--wt-border)] bg-[var(--wt-surface-muted)] p-4 lg:col-span-2">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
@@ -527,6 +595,7 @@ export function ManualLogPage() {
               </div>
             </div>
 
+            <EditorSection title="Attachments" description="Keep supporting evidence local to this log." />
             <div className="lg:col-span-2">
               {editingLog ? (
                 <ManualLogAttachmentsSection
@@ -555,12 +624,12 @@ export function ManualLogPage() {
               </div>
             ) : null}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--wt-border)] pt-4 lg:col-span-2">
+              <div className="sticky bottom-0 -mx-6 -mb-6 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--wt-border)] bg-[var(--wt-surface)]/95 px-6 py-4 backdrop-blur-sm lg:col-span-2">
               {editingLog ? (
                 <Button
                   type="button"
                   variant="ghost"
-                  onClick={() => deleteMutation.mutate(editingLog.id)}
+                  onClick={() => setDeleteCandidate(editingLog)}
                   disabled={deleteMutation.isPending}
                   className="wt-action-danger"
                 >
@@ -574,6 +643,19 @@ export function ManualLogPage() {
                 <Button type="button" variant="secondary" onClick={clearForm}>
                   <Eraser className="h-4 w-4" />
                   {editingLog ? "Cancel" : "Clear Form"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={saveMutation.isPending}
+                  onClick={() => form.handleSubmit((values) => saveMutation.mutate({
+                    ...values,
+                    attachmentPaths: editingLog ? [] : pendingAttachmentPaths,
+                    isDraft: true,
+                  }))()}
+                >
+                  <Save className="h-4 w-4" />
+                  Save Draft
                 </Button>
                 <Button
                   type="submit"
@@ -591,6 +673,7 @@ export function ManualLogPage() {
               </div>
             </div>
           </form>
+          )}
         </Panel>
       </div>
 
@@ -599,6 +682,62 @@ export function ManualLogPage() {
         log={viewingLog}
         onClose={() => setViewingLog(null)}
       />
+      <DeleteManualLogDialog
+        log={deleteCandidate}
+        isDeleting={deleteMutation.isPending}
+        onCancel={() => setDeleteCandidate(null)}
+        onConfirm={() => {
+          if (deleteCandidate) deleteMutation.mutate(deleteCandidate.id);
+        }}
+      />
+    </div>
+  );
+}
+
+function DeleteManualLogDialog({
+  log,
+  isDeleting,
+  onCancel,
+  onConfirm,
+}: {
+  log: ManualLog | null;
+  isDeleting: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  useEscapeKey(onCancel, Boolean(log) && !isDeleting);
+
+  if (!log) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-4 backdrop-blur-sm" role="presentation" onMouseDown={onCancel}>
+      <section
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-manual-log-title"
+        aria-describedby="delete-manual-log-description"
+        className="w-full max-w-md rounded-2xl border border-rose-500/25 bg-[var(--wt-surface)] p-6 shadow-none"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start gap-4">
+          <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-rose-500/25 bg-rose-500/10 text-rose-300">
+            <Trash2 className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 id="delete-manual-log-title" className="text-base font-semibold text-[var(--wt-text-strong)]">Delete manual log?</h2>
+            <p id="delete-manual-log-description" className="mt-2 text-sm leading-6 text-[var(--wt-text-muted)]">
+              “{log.summary}” and its locally stored attachments will be permanently removed.
+            </p>
+          </div>
+        </div>
+        <div className="mt-6 flex justify-end gap-3">
+          <Button type="button" variant="secondary" onClick={onCancel} disabled={isDeleting}>Cancel</Button>
+          <Button type="button" variant="primary" onClick={onConfirm} disabled={isDeleting} className="border-rose-500/45 bg-rose-600 hover:border-rose-400/55 hover:bg-rose-500">
+            <Trash2 className="h-4 w-4" />
+            {isDeleting ? "Deleting..." : "Delete log"}
+          </Button>
+        </div>
+      </section>
     </div>
   );
 }
@@ -667,6 +806,7 @@ function ManualLogRow({
   onDelete,
   isDeleting,
   isNewest,
+  isSelected,
 }: {
   log: ManualLog;
   projectName?: string;
@@ -676,12 +816,13 @@ function ManualLogRow({
   onDelete: () => void;
   isDeleting: boolean;
   isNewest: boolean;
+  isSelected: boolean;
 }) {
   const activity = activityTypes.find((item) => item.value === log.activityType);
   const tone = manualLogToneByType[log.activityType] ?? "slate";
 
   return (
-    <article className="group rounded-xl border border-[var(--wt-border)] bg-[var(--wt-surface)] p-5 shadow-[var(--wt-panel-shadow)] transition-[background-color,border-color,box-shadow] duration-150 hover:border-blue-500/25 hover:bg-[var(--wt-surface-muted)]">
+    <article className={`group cursor-pointer rounded-xl border bg-[var(--wt-surface)] p-4 transition-[background-color,border-color,box-shadow,transform] duration-150 hover:-translate-y-px hover:border-blue-500/30 hover:bg-[var(--wt-surface-muted)] hover:shadow-none ${isSelected ? "border-blue-500/55 bg-blue-500/[0.05] ring-1 ring-blue-500/20" : "border-[var(--wt-border)]"}`} onClick={onEdit}>
       <div className="min-w-0">
         <div className="min-w-0">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -714,15 +855,18 @@ function ManualLogRow({
             <span className={`inline-flex rounded-md border px-2.5 py-1 text-xs font-semibold ${toneBadgeClass(tone)}`}>
               {activity?.label ?? log.activityType}
             </span>
-            <Badge tone={log.includedInReport ? "green" : "slate"}>
-              {log.includedInReport ? "Included" : "Not included"}
+            <Badge tone={log.isDraft ? "orange" : log.includedInReport ? "green" : "slate"}>
+              {log.isDraft ? "Draft" : log.includedInReport ? "Included" : "Not included"}
             </Badge>
           </div>
 
           <div className="flex shrink-0 items-center gap-2 opacity-80 transition-opacity duration-150 group-hover:opacity-100">
             <Button
               variant="ghost"
-              onClick={onView}
+              onClick={(event) => {
+                event.stopPropagation();
+                onView();
+              }}
               className="h-10 min-h-10 px-3"
               aria-label={`View manual log: ${log.summary}`}
               title="View manual log"
@@ -731,7 +875,10 @@ function ManualLogRow({
             </Button>
             <Button
               variant="ghost"
-              onClick={onEdit}
+              onClick={(event) => {
+                event.stopPropagation();
+                onEdit();
+              }}
               className="wt-action-info h-10 min-h-10 px-3"
               aria-label={`Edit manual log: ${log.summary}`}
               title="Edit manual log"
@@ -740,7 +887,10 @@ function ManualLogRow({
             </Button>
             <Button
               variant="ghost"
-              onClick={onDuplicate}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDuplicate();
+              }}
               className="h-10 min-h-10 px-3"
               aria-label={`Duplicate manual log: ${log.summary}`}
               title="Duplicate manual log"
@@ -749,7 +899,10 @@ function ManualLogRow({
             </Button>
             <Button
               variant="ghost"
-              onClick={onDelete}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDelete();
+              }}
               disabled={isDeleting}
               className="wt-action-danger h-10 min-h-10 px-3"
               aria-label={`Delete manual log: ${log.summary}`}
@@ -778,6 +931,30 @@ function EmptyLogs() {
           </p>
         </div>
       </div>
+    </div>
+  );
+}
+
+function EmptySelection({ onCreate }: { onCreate: () => void }) {
+  return (
+    <div className="flex min-h-[540px] items-center justify-center p-8 text-center">
+      <div className="max-w-sm">
+        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl border border-blue-500/20 bg-blue-500/10 text-blue-300">
+          <ClipboardCheck className="h-7 w-7" />
+        </div>
+        <h3 className="mt-5 text-lg font-semibold text-[var(--wt-text-strong)]">No log selected</h3>
+        <p className="mt-2 text-sm leading-6 text-[var(--wt-text-muted)]">Select a recent log to review it, or capture work that will not appear in Git history.</p>
+        <Button type="button" variant="primary" className="mt-5" onClick={onCreate}><Plus className="h-4 w-4" />Create entry</Button>
+      </div>
+    </div>
+  );
+}
+
+function EditorSection({ title, description }: { title: string; description: string }) {
+  return (
+    <div className="border-t border-[var(--wt-border)] pt-4 first:border-t-0 first:pt-0 lg:col-span-2">
+      <p className="text-sm font-semibold text-[var(--wt-text-strong)]">{title}</p>
+      <p className="mt-1 text-xs text-[var(--wt-text-muted)]">{description}</p>
     </div>
   );
 }
